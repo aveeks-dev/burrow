@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Burrow: a database written from scratch</title>
+    <meta name="description" content="A relational database written from scratch in Rust: B+tree storage, a write-ahead log that survives power loss, and SQL. Running in your browser." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%233e3128'/%3E%3Crect x='6' y='6' width='8' height='6' rx='2' fill='%23ffcf33'/%3E%3Crect x='18' y='19' width='8' height='6' rx='2' fill='%23ffcf33'/%3E%3Cpath d='M10 12v4h12v3' stroke='%23ffcf33' stroke-width='2' fill='none'/%3E%3C/svg%3E" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Recursive:slnt,wght,CASL,MONO@-15..0,300..900,0..1,0..1&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <a class="mark" href="#" aria-label="Burrow">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="6" fill="#3e3128"/><rect x="6" y="6" width="8" height="6" rx="2" fill="#ffcf33"/><rect x="18" y="19" width="8" height="6" rx="2" fill="#ffcf33"/><path d="M10 12v4h12v3" stroke="#ffcf33" stroke-width="2" fill="none"/></svg>
+        burrow
+      </a>
+      <nav>
+        <a href="#plug">Pull the plug</a>
+        <a href="#inside">How it works</a>
+        <a href="https://github.com/aveeks-dev/burrow">Source</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="surface">
+        <div class="intro">
+          <h1>A database I wrote from scratch.</h1>
+          <p>
+            Burrow stores tables in B+trees on 4&nbsp;KB pages, keeps a write-ahead log so a power cut
+            can't corrupt it, and plans and runs SQL. This page runs the real engine, compiled to
+            WebAssembly, on a small library database. Run a query and the ground below shows every page
+            it had to read.
+          </p>
+        </div>
+
+        <div class="console">
+          <div class="examples" id="examples" aria-label="Example queries"></div>
+          <label class="sr" for="sql">SQL</label>
+          <textarea id="sql" spellcheck="false" autocomplete="off" rows="4"></textarea>
+          <div class="run-row">
+            <button id="run" class="run" type="button">Run <kbd>Ctrl Enter</kbd></button>
+            <p id="status" class="status" role="status" aria-live="polite">Loading the engine…</p>
+          </div>
+        </div>
+
+        <div class="answer">
+          <div class="counters" id="counters"></div>
+          <div class="result" id="result"></div>
+          <pre class="plan" id="plan" aria-label="Query plan"></pre>
+        </div>
+      </section>
+
+      <section class="ground" aria-label="B+tree pages">
+        <div class="ground-head">
+          <div class="trees" id="trees" role="tablist" aria-label="Tables and indexes"></div>
+          <p class="legend" id="legend"></p>
+        </div>
+        <div class="strata" id="strata"></div>
+      </section>
+
+      <section class="bedrock" id="plug">
+        <div class="bed-text">
+          <h2>Pull the plug</h2>
+          <p>
+            A commit is only safe once its pages are in the log and the log is fsynced. Here the disk is
+            simulated, so you can cut the power at the worst moment: after the log write is issued but
+            before the fsync returns. Unsynced writes are then lost, kept, or torn halfway through a
+            sector, like on a real disk. Burrow reopens and replays only what its checksums vouch for.
+          </p>
+          <div class="plug-buttons">
+            <button type="button" class="plug" data-phase="0">Cut power during COMMIT</button>
+            <button type="button" class="plug ghost" data-phase="1">Cut power after COMMIT returns</button>
+          </div>
+          <p class="fine">Each run inserts 400 loans in one transaction, then crashes.</p>
+        </div>
+        <div class="log">
+          <div class="frames" id="frames" aria-hidden="true"></div>
+          <p class="log-caption" id="log-caption"></p>
+          <div class="verdict" id="verdict" role="status" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <section class="inside" id="inside">
+        <h2>How it works</h2>
+        <div class="layers">
+          <div>
+            <h3>Pages and the log</h3>
+            <p>
+              The pager keeps a transaction's changed pages in memory and never writes them to the main file
+              early, so rollback is free. COMMIT appends them to the write-ahead log with a running CRC-32
+              over the whole log, then fsyncs. Every 1,000 frames a checkpoint copies them home.
+            </p>
+          </div>
+          <div>
+            <h3>B+trees</h3>
+            <p>
+              Slotted 4 KB pages, keys compared as raw bytes. Values are encoded so byte order equals SQL
+              order, which lets one tree code path serve tables, indexes and composite keys. Leaves are
+              linked for range scans.
+            </p>
+          </div>
+          <div>
+            <h3>SQL</h3>
+            <p>
+              A hand-written lexer and recursive-descent parser, then a planner that picks row id lookups,
+              index seeks or range scans and turns joins into index nested loops. GROUP BY, ORDER BY,
+              DISTINCT, LIMIT, transactions and EXPLAIN all work.
+            </p>
+          </div>
+          <div>
+            <h3>Testing</h3>
+            <p>
+              A fuzzer runs random schemas, writes and queries on Burrow and SQLite side by side and fails on
+              any difference: 500,000+ statements, no mismatches. A crash test cuts power at random points in
+              400 workloads and checks that no committed transaction is ever lost.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <p>Written in Rust by Aveek Sarkar. About 4,000 lines, no dependencies.</p>
+      <a href="https://github.com/aveeks-dev/burrow">github.com/aveeks-dev/burrow</a>
+    </footer>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

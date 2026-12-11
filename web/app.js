@@ -1,0 +1,369 @@
+import { loadBurrow } from "./burrow.js";
+
+const $ = (id) => document.getElementById(id);
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const fmt = (n) => n.toLocaleString("en-US");
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+const EXAMPLES = [
+  ["Look up one book", "SELECT title, year, pages\nFROM books\nWHERE id = 2024;"],
+  ["A range of ids", "SELECT id, title, year\nFROM books\nWHERE id BETWEEN 1500 AND 1520;"],
+  ["Loans by one member", "SELECT count(*) AS loans, min(day), max(day)\nFROM loans\nWHERE member = 'member 0042';"],
+  ["Index that column", "CREATE INDEX loans_member ON loans(member);"],
+  [
+    "Three-table join",
+    "SELECT a.name, count(*) AS loans\nFROM authors a\nJOIN books b ON b.author_id = a.id\nJOIN loans l ON l.book_id = b.id\nWHERE a.country = 'Chile'\nGROUP BY a.name\nORDER BY loans DESC\nLIMIT 5;",
+  ],
+  ["First page, no sort", "SELECT id, title FROM books\nORDER BY id\nLIMIT 8;"],
+  [
+    "Undo with ROLLBACK",
+    "BEGIN;\nDELETE FROM loans WHERE day < 200;\nSELECT count(*) AS left_inside_txn FROM loans;\nROLLBACK;",
+  ],
+];
+
+// ---------------------------------------------------------------------------
+// A small library, generated the same way every time.
+
+function rng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const FIRST = ["Ana", "Bruno", "Chiara", "Dmitri", "Elif", "Farah", "Gabriel", "Hana", "Ibrahim", "Jun", "Kofi", "Lucia", "Mateo", "Nadia", "Omar", "Priya", "Quinn", "Rosa", "Sven", "Tomas", "Uma", "Viktor", "Wen", "Yara", "Zoe"];
+const LAST = ["Abara", "Bianchi", "Castillo", "Dahl", "Eze", "Fontaine", "Garcia", "Haddad", "Ito", "Jensen", "Kowalski", "Lind", "Moreau", "Novak", "Okafor", "Petrov", "Quispe", "Rossi", "Sato", "Tanaka", "Ueda", "Varga", "Walsh", "Xu", "Yilmaz", "Zuniga"];
+const COUNTRIES = ["Chile", "Nigeria", "Japan", "Poland", "Italy", "Canada", "India", "Mexico", "Sweden", "Egypt", "Brazil", "Korea"];
+const ADJ = ["Quiet", "Hollow", "Northern", "Paper", "Salt", "Burning", "Lost", "Patient", "Glass", "Second", "Winter", "Distant", "Small", "Iron", "Last", "Open", "Crooked", "Golden"];
+const NOUN = ["River", "Orchard", "Lantern", "Harbor", "Map", "Garden", "Machine", "Letters", "Season", "Bridge", "Library", "Tunnel", "Island", "Clockmaker", "Field", "Archive", "Signal", "House"];
+
+const q = (s) => `'${s.replace(/'/g, "''")}'`;
+
+function seedSql() {
+  const r = rng(2026);
+  const pick = (xs) => xs[Math.floor(r() * xs.length)];
+  const out = [
+    "CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, country TEXT)",
+    "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL, author_id INTEGER, year INTEGER, pages INTEGER)",
+    "CREATE TABLE loans (id INTEGER PRIMARY KEY, book_id INTEGER, member TEXT, day INTEGER)",
+    "CREATE INDEX books_author ON books(author_id)",
+    "CREATE INDEX loans_book ON loans(book_id)",
+  ];
+  const batch = (table, rows) => {
+    for (let i = 0; i < rows.length; i += 400) out.push(`INSERT INTO ${table} VALUES ${rows.slice(i, i + 400).join(",")}`);
+  };
+  const authors = [];
+  for (let i = 1; i <= 300; i++) authors.push(`(${i}, ${q(`${pick(FIRST)} ${pick(LAST)}`)}, ${q(pick(COUNTRIES))})`);
+  batch("authors", authors);
+  const books = [];
+  for (let i = 1; i <= 4000; i++) {
+    const title = `${r() < 0.5 ? "The " : ""}${pick(ADJ)} ${pick(NOUN)}`;
+    books.push(`(${i}, ${q(title)}, ${1 + Math.floor(r() * 300)}, ${1890 + Math.floor(r() * 135)}, ${80 + Math.floor(r() * 700)})`);
+  }
+  batch("books", books);
+  const loans = [];
+  for (let i = 1; i <= 25000; i++) {
+    const m = String(1 + Math.floor(r() * 900)).padStart(4, "0");
+    loans.push(`(${i}, ${1 + Math.floor(r() * 4000)}, 'member ${m}', ${1 + Math.floor(r() * 730)})`);
+  }
+  batch("loans", loans);
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+
+let db;
+let schema;
+let activeTree = "books";
+let lastPages = [];
+let plugSeed = Date.now() >>> 0;
+
+function setStatus(text, isError = false) {
+  $("status").textContent = text;
+  $("status").classList.toggle("error", isError);
+}
+
+function renderResult(res, ms) {
+  const result = $("result");
+  const plan = $("plan");
+  const counters = $("counters");
+  if (!res.ok) {
+    result.innerHTML = `<p class="msg">${esc(res.error)}</p>`;
+    plan.textContent = "";
+    counters.innerHTML = "";
+    setStatus(res.error, true);
+    return;
+  }
+  const outs = res.results;
+  const shown = [...outs].reverse().find((o) => o.columns.length) ?? outs.at(-1);
+  const messages = outs.filter((o) => o.message).map((o) => o.message);
+  if (shown && shown.columns.length) {
+    const rows = shown.rows.slice(0, 200);
+    const head = shown.columns.map((c) => `<th>${esc(c)}</th>`).join("");
+    const body = rows
+      .map((r) => `<tr>${r.map((v) => (v === null ? '<td class="null">NULL</td>' : typeof v === "number" ? `<td class="num">${v}</td>` : `<td>${esc(typeof v === "object" ? v.int : v)}</td>`)).join("")}</tr>`)
+      .join("");
+    result.innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  } else {
+    result.innerHTML = `<p class="msg">${esc(messages.join(" · ") || "Done.")}</p>`;
+  }
+  const planLines = shown?.plan ?? [];
+  plan.textContent = planLines.length && !/^EXPLAIN/i.test($("sql").value.trim()) ? planLines.join("\n") : "";
+
+  const unique = new Set(res.pages);
+  const examined = outs.reduce((n, o) => n + o.examined, 0);
+  const returned = shown?.columns.length ? shown.rows.length : null;
+  const affected = outs.reduce((n, o) => n + o.affected, 0);
+  const cells = [
+    [fmt(unique.size), unique.size === 1 ? "page read" : "pages read", "lit"],
+    [fmt(examined), "rows examined"],
+  ];
+  if (returned !== null) cells.push([fmt(returned), returned === 1 ? "row returned" : "rows returned"]);
+  if (affected) cells.push([fmt(affected), "rows changed"]);
+  if (res.io.frames) cells.push([fmt(res.io.frames), "log frames written"]);
+  cells.push([ms < 1 ? "<1" : ms.toFixed(ms < 10 ? 1 : 0), "ms in your browser"]);
+  counters.innerHTML = cells
+    .map(([n, label, cls]) => `<div class="counter ${cls ?? ""}"><b>${n}</b><span>${label}</span></div>`)
+    .join("");
+  const note = messages.length && shown?.columns.length ? ` ${messages.join(" · ")}.` : "";
+  setStatus(`Ran in ${ms.toFixed(1)} ms.${note}`);
+}
+
+function run() {
+  const sql = $("sql").value;
+  const t = performance.now();
+  const res = db.exec(sql);
+  const ms = performance.now() - t;
+  lastPages = res.pages ?? [];
+  schema = db.schema();
+  // Show the tree the query spent the most time in.
+  const counts = treeHits();
+  const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (best && best[1] > 0) activeTree = best[0];
+  if (!schema.trees.some((t) => t.name === activeTree)) activeTree = schema.trees[0]?.name;
+  renderResult(res, ms);
+  if (res.ok && /create\s+index/i.test(sql)) setStatus("Index built. Now run “Loans by one member” again and compare the pages read.");
+  renderGround();
+}
+
+function treeHits() {
+  const touched = new Set(lastPages);
+  const m = new Map();
+  for (const t of schema.trees) m.set(t.name, t.pages.filter((p) => touched.has(p.pgno)).length);
+  return m;
+}
+
+function renderGround() {
+  const hits = treeHits();
+  $("trees").innerHTML = schema.trees
+    .map(
+      (t) =>
+        `<button role="tab" type="button" data-tree="${esc(t.name)}" aria-selected="${t.name === activeTree}" class="${hits.get(t.name) ? "hit" : ""}">${esc(t.name)}<small>${t.kind === "index" ? "index · " : ""}${fmt(t.pages.length)} ${t.pages.length === 1 ? "page" : "pages"}</small></button>`,
+    )
+    .join("");
+  const tree = schema.trees.find((t) => t.name === activeTree);
+  const strata = $("strata");
+  if (!tree) {
+    strata.innerHTML = "";
+    return;
+  }
+  const touched = new Set(lastPages);
+  const levels = [];
+  for (const p of tree.pages) (levels[p.depth] ??= []).push(p);
+  const lit = tree.pages.filter((p) => touched.has(p.pgno)).length;
+  $("legend").innerHTML = lit
+    ? `The last statement read <b>${fmt(lit)}</b> of this tree’s ${fmt(tree.pages.length)} pages.`
+    : `The last statement read none of this tree’s ${fmt(tree.pages.length)} pages.`;
+
+  strata.innerHTML = levels
+    .map((pages, depth) => {
+      const dense = pages.length > 14;
+      const label = depth === 0 ? "root" : depth === levels.length - 1 ? "leaves" : `level ${depth}`;
+      const chambers = pages
+        .map((p) => {
+          const pct = Math.min(100, Math.round((p.used / 4096) * 100));
+          const keys = p.cells ? `${p.first} … ${p.last}` : "empty";
+          const title = `page ${p.pgno} · ${p.leaf ? "leaf" : "interior"} · ${p.cells} ${p.leaf ? "rows" : "keys"} · ${pct}% full · ${keys}`;
+          return `<div class="page ${touched.has(p.pgno) ? "lit" : ""}" data-pg="${p.pgno}" title="${esc(title)}"><span class="pg">page ${p.pgno}</span><span class="keys">${esc(keys)}</span><span class="fill"><i style="width:${pct}%"></i></span></div>`;
+        })
+        .join("");
+      return `<div class="stratum ${dense ? "dense" : ""}"><span class="depth">${label}</span>${chambers}</div>`;
+    })
+    .join("");
+  drawTunnels(tree, touched);
+}
+
+// Dashed lines from each lit interior page to the lit pages below it.
+function drawTunnels(tree, touched) {
+  const strata = $("strata");
+  strata.querySelector(".tunnels")?.remove();
+  const box = strata.getBoundingClientRect();
+  const pos = (pg) => {
+    const el = strata.querySelector(`.page[data-pg="${pg}"]`);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left - box.left + r.width / 2, top: r.top - box.top, bottom: r.bottom - box.top };
+  };
+  let paths = "";
+  let drawn = 0;
+  for (const p of tree.pages) {
+    if (p.leaf || !touched.has(p.pgno)) continue;
+    const a = pos(p.pgno);
+    for (const c of p.children) {
+      if (!touched.has(c) || drawn > 400) continue;
+      const b = pos(c);
+      if (!a || !b) continue;
+      const mid = (a.bottom + b.top) / 2;
+      paths += `<path d="M${a.x} ${a.bottom} C${a.x} ${mid} ${b.x} ${mid} ${b.x} ${b.top}"/>`;
+      drawn++;
+    }
+  }
+  strata.insertAdjacentHTML(
+    "afterbegin",
+    `<svg class="tunnels" width="${box.width}" height="${box.height}" aria-hidden="true">${paths}</svg>`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Pull the plug
+
+function logCaption() {
+  const n = db.schema().walFrames;
+  $("log-caption").textContent = `The log right now: ${fmt(n)} ${n === 1 ? "frame" : "frames"} since the last checkpoint. Each frame is one 4 KB page plus a 16-byte header with its checksum.`;
+}
+
+function drawIdleLog() {
+  const n = Math.min(db.schema().walFrames, 96);
+  $("frames").innerHTML = Array.from({ length: n }, () => '<div class="frame"></div>').join("");
+  logCaption();
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, reduceMotion ? 0 : ms));
+const countLoans = () => db.exec("SELECT count(*) FROM loans").results[0].rows[0][0];
+
+async function plug(phase) {
+  const buttons = document.querySelectorAll(".plug");
+  buttons.forEach((b) => (b.disabled = true));
+  const frames = $("frames");
+  const verdict = $("verdict");
+  verdict.innerHTML = "";
+  const before = countLoans();
+  const earlier = db.schema().walFrames;
+  const r = rng(plugSeed++);
+  const rows = [];
+  for (let i = 0; i < 400; i++) {
+    rows.push(`(${1 + Math.floor(r() * 4000)}, 'member ${String(1 + Math.floor(r() * 900)).padStart(4, "0")}', ${1 + Math.floor(r() * 730)})`);
+  }
+  const res = db.plug(`INSERT INTO loans (book_id, member, day) VALUES ${rows.join(",")}`, phase, plugSeed * 2654435761);
+  if (!res.ok) {
+    verdict.innerHTML = `<h3>Something went wrong</h3><p>${esc(res.error)}</p>`;
+    buttons.forEach((b) => (b.disabled = false));
+    return;
+  }
+  const after = countLoans();
+  const n = res.commitFrames;
+  const shownEarlier = Math.min(earlier, 96);
+  frames.innerHTML =
+    Array.from({ length: shownEarlier }, () => '<div class="frame"></div>').join("") +
+    Array.from({ length: n }, () => '<div class="frame new" hidden></div>').join("");
+  const fresh = [...frames.querySelectorAll(".frame.new")];
+  for (let i = 0; i < fresh.length; i++) {
+    fresh[i].hidden = false;
+    if (i % 2 === 0) await sleep(16);
+  }
+  await sleep(250);
+  frames.classList.add("dark");
+  await sleep(450);
+  frames.classList.remove("dark");
+
+  const survived = after - before === 400;
+  const kept = res.recovered.discarded;
+  fresh.forEach((f, i) => {
+    f.classList.remove("new");
+    if (survived) f.classList.add("ok");
+    else if (res.recovered.tornBytes > 0 || kept > 0) f.classList.add(i < kept ? "new" : "torn");
+    else f.classList.add("lost");
+  });
+
+  const earlierNote = earlier > shownEarlier ? ` (${fmt(earlier - shownEarlier)} older frames not drawn)` : "";
+  let title;
+  let body;
+  if (phase === 1) {
+    title = "All 400 loans survived.";
+    body = `COMMIT had already returned, which means the log was fsynced. The main database file never saw these pages, but on restart recovery replayed ${fmt(res.recovered.frames)} committed pages from the log.`;
+  } else if (survived) {
+    title = "The disk kept the whole log write.";
+    body = `Power went out before the fsync finished, but all ${n} frames happened to reach the disk with a valid commit record, so recovery replayed them. That is allowed: COMMIT never returned, so either all 400 loans or none of them is a correct outcome.`;
+  } else if (res.recovered.tornBytes > 0 || kept > 0) {
+    title = "The log write was torn. The transaction is gone, cleanly.";
+    body = `${kept ? `${kept} of ${n} frames reached the disk intact, but frame ${kept + 1} did not, so the checksum chain breaks there and the commit record at the end can't be trusted.` : "The first frame of the transaction was already damaged, so the checksum chain breaks right where the transaction starts."} Recovery ignored everything after the last good commit (${fmt(res.recovered.tornBytes)} bytes), so the database is exactly as it was before BEGIN.`;
+  } else {
+    title = "The log write never reached the disk.";
+    body = "Nothing of the transaction was on disk, so recovery had nothing to replay. The database is exactly as it was before BEGIN.";
+  }
+  const integrity = res.intact ? "Integrity check after recovery: every tree and index is consistent." : "Integrity check failed.";
+  verdict.innerHTML = `<h3>${esc(title)}</h3><p>${esc(body)}</p><p>Loans before: ${fmt(before)}. After restart: ${fmt(after)}. ${integrity}</p>
+    <div class="key"><span><i style="background:#59626a"></i>earlier log frames${esc(earlierNote)}</span><span><i style="background:var(--lamp)"></i>replayed</span><span><i style="background:var(--lamp-dim)"></i>intact, not committed</span><span><i style="background:repeating-linear-gradient(135deg,var(--bad) 0 3px,transparent 3px 6px)"></i>torn</span><span><i style="border:1px dashed #7b868d"></i>lost</span></div>`;
+  buttons.forEach((b) => (b.disabled = false));
+  logCaption();
+  lastPages = [];
+  schema = db.schema();
+  renderGround();
+}
+
+// ---------------------------------------------------------------------------
+
+async function main() {
+  const examples = $("examples");
+  examples.innerHTML = EXAMPLES.map(([label], i) => `<button type="button" data-i="${i}" aria-pressed="false">${esc(label)}</button>`).join("");
+  examples.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    examples.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    $("sql").value = EXAMPLES[b.dataset.i][1];
+    run();
+  });
+  $("run").addEventListener("click", run);
+  $("sql").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      run();
+    }
+  });
+  $("trees").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    activeTree = b.dataset.tree;
+    renderGround();
+  });
+  document.querySelectorAll(".plug").forEach((b) => b.addEventListener("click", () => plug(Number(b.dataset.phase))));
+  let resizeTimer;
+  addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => schema && renderGround(), 120);
+  });
+
+  const bytes = await (await fetch("burrow.wasm")).arrayBuffer();
+  db = await loadBurrow(bytes);
+  setStatus("Building the library: 300 authors, 4,000 books, 25,000 loans…");
+  await new Promise((r) => setTimeout(r, 0));
+  const t = performance.now();
+  const seed = seedSql();
+  const res = db.exec(["BEGIN", ...seed, "COMMIT"].join(";\n"));
+  if (!res.ok) {
+    setStatus(`Could not build the sample data: ${res.error}`, true);
+    return;
+  }
+  const loadMs = performance.now() - t;
+  examples.querySelector("button").setAttribute("aria-pressed", "true");
+  $("sql").value = EXAMPLES[0][1];
+  run();
+  drawIdleLog();
+  setStatus(`Loaded 29,300 rows in ${fmt(Math.round(loadMs))} ms. Pick an example or write your own SQL.`);
+}
+
+main().catch((e) => setStatus(`Could not start: ${e.message}`, true));
