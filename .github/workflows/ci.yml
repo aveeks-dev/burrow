@@ -1,0 +1,30 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy, rustfmt
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --release --all-targets -- -D warnings
+      - name: Tests (unit, SQL, 1000 power-loss runs)
+        run: cargo test --release
+        env:
+          CRASH_RUNS: 1000
+      - name: Build WebAssembly
+        run: cargo build --release --lib --target wasm32-unknown-unknown
+      - name: Compare against SQLite (1000 random workloads)
+        run: node fuzz/differential.mjs 1000 150 "$GITHUB_RUN_NUMBER"
