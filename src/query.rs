@@ -80,6 +80,26 @@ fn affinity_of(e: &Expr, scope: &Scope) -> Option<Type> {
     }
 }
 
+/// Apply the left side's affinity to every item of an IN list. Unlike `=`,
+/// SQLite uses only the left side here: `'1' IN (int_col)` is false.
+fn in_items(
+    expr: &Expr,
+    list: &[Expr],
+    scope: &Scope,
+    mut bind_item: impl FnMut(&Expr) -> Result<BExpr>,
+) -> Result<Vec<BExpr>> {
+    let aff = affinity_of(expr, scope);
+    list.iter()
+        .map(|x| {
+            let bx = bind_item(x)?;
+            Ok(match aff {
+                Some(t) => BExpr::Affinity(Box::new(bx), t),
+                None => bx,
+            })
+        })
+        .collect()
+}
+
 /// Wrap the operands of a comparison in the affinity SQLite would apply.
 fn compare_affinity(l: &Expr, r: &Expr, scope: &Scope, lb: BExpr, rb: BExpr) -> (BExpr, BExpr) {
     let (la, ra) = (affinity_of(l, scope), affinity_of(r, scope));
@@ -120,15 +140,7 @@ pub fn bind(e: &Expr, scope: &Scope, agg: &mut AggBinder) -> Result<BExpr> {
         Expr::IsNull { expr, negated } => BExpr::IsNull(Box::new(b(expr)?), *negated),
         Expr::InList { expr, list, negated } => {
             let target = b(expr)?;
-            let aff = affinity_of(expr, scope);
-            let mut items = Vec::new();
-            for x in list {
-                let bx = b(x)?;
-                items.push(match (aff, affinity_of(x, scope)) {
-                    (Some(t), None) => BExpr::Affinity(Box::new(bx), t),
-                    _ => bx,
-                });
-            }
+            let items = in_items(expr, list, scope, &mut b)?;
             BExpr::InList(Box::new(target), items, *negated)
         }
         Expr::Between { expr, lo, hi, negated } => {
@@ -590,6 +602,12 @@ impl Pipeline {
             };
             let Some(row) = row else { return Ok(false) };
             self.rows_examined += 1;
+            if pager.row_budget.is_some_and(|b| self.rows_examined > b) {
+                return Err(DbError::Sql(format!(
+                    "query stopped after examining {} rows (did a join lose its ON condition?)",
+                    pager.row_budget.unwrap()
+                )));
+            }
             self.rowids[i] = id;
             let off = lv.offset;
             self.row[off..off + row.len()].clone_from_slice(&row);
@@ -727,7 +745,8 @@ pub fn select(
                 }
                 items[*k as usize - 1].0.clone()
             }
-            Expr::Column { table: None, name } if scope.resolve(None, name).is_err() => {
+            // Output aliases win over table columns, as in SQLite.
+            Expr::Column { table: None, name } => {
                 match s.items.iter().find_map(|it| match it {
                     SelectItem::Expr { expr, alias: Some(a) } if a.eq_ignore_ascii_case(name) => Some(expr.clone()),
                     _ => None,
@@ -741,7 +760,33 @@ pub fn select(
         order.push((e, t.desc));
     }
 
-    let aggregate = !s.group_by.is_empty()
+    // GROUP BY: a number picks an output column; a bare name that is not a
+    // column may be an output alias.
+    let mut group_by: Vec<Expr> = Vec::new();
+    for e in &s.group_by {
+        group_by.push(match e {
+            Expr::Lit(Value::Int(k)) => {
+                if *k < 1 || *k as usize > items.len() {
+                    return sql_err(format!(
+                        "GROUP BY term out of range - should be between 1 and {}",
+                        items.len()
+                    ));
+                }
+                items[*k as usize - 1].0.clone()
+            }
+            Expr::Column { table: None, name } if scope.resolve(None, name).is_err() => s
+                .items
+                .iter()
+                .find_map(|it| match it {
+                    SelectItem::Expr { expr, alias: Some(a) } if a.eq_ignore_ascii_case(name) => Some(expr.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| e.clone()),
+            e => e.clone(),
+        });
+    }
+
+    let aggregate = !group_by.is_empty()
         || items.iter().any(|(e, _)| e.contains_agg())
         || s.having.as_ref().is_some_and(|h| h.contains_agg());
 
@@ -756,12 +801,8 @@ pub fn select(
 
     if aggregate {
         // Group keys bound against the joined row.
-        let groups: Vec<BExpr> = s
-            .group_by
-            .iter()
-            .map(|e| bind_plain(e, &scope))
-            .collect::<Result<_>>()?;
-        if s.group_by.iter().any(|e| e.contains_agg()) {
+        let groups: Vec<BExpr> = group_by.iter().map(|e| bind_plain(e, &scope)).collect::<Result<_>>()?;
+        if group_by.iter().any(|e| e.contains_agg()) {
             return sql_err("aggregate functions are not allowed in GROUP BY");
         }
         // Aggregates found while binding the post-aggregation expressions.
@@ -814,12 +855,12 @@ pub fn select(
             }
         }
         let agg_text: Vec<String> = aggs.iter().map(|a| show(&a.3)).collect();
-        let mut head = if s.group_by.is_empty() {
+        let mut head = if group_by.is_empty() {
             format!("AGGREGATE {}", agg_text.join(", "))
         } else {
             format!(
                 "GROUP BY {} (hash){}",
-                s.group_by.iter().map(show).collect::<Vec<_>>().join(", "),
+                group_by.iter().map(show).collect::<Vec<_>>().join(", "),
                 if agg_text.is_empty() {
                     String::new()
                 } else {
@@ -901,8 +942,8 @@ pub fn select(
     }
     let rows: Vec<Vec<Value>> = out
         .into_iter()
-        .skip(offset as usize)
-        .take(limit.map_or(usize::MAX, |l| l as usize))
+        .skip(usize::try_from(offset).unwrap_or(usize::MAX))
+        .take(limit.map_or(usize::MAX, |l| usize::try_from(l).unwrap_or(usize::MAX)))
         .map(|(v, _)| v)
         .collect();
     Ok(QueryOutput {
@@ -1024,10 +1065,7 @@ fn rebuild(e: &Expr, scope: &Scope, child: &mut dyn FnMut(&Expr) -> Result<BExpr
         Expr::IsNull { expr, negated } => BExpr::IsNull(c(expr)?, *negated),
         Expr::InList { expr, list, negated } => {
             let t = c(expr)?;
-            let mut items = Vec::new();
-            for x in list {
-                items.push(*c(x)?);
-            }
+            let items = in_items(expr, list, scope, |x| c(x).map(|b| *b))?;
             BExpr::InList(t, items, *negated)
         }
         Expr::Between { expr, lo, hi, negated } => {

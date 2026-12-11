@@ -37,13 +37,20 @@ one reads, add an index and watch the page count drop, and cut the power in the 
 
 - **Against SQLite.** `fuzz/differential.mjs` generates random schemas, data, writes and queries,
   runs every statement on Burrow and on SQLite, and stops at the first difference in results or
-  errors. The last long run did 506,562 statements (253,283 queries) with no differences. CI runs
-  1,000 new workloads on every push.
+  errors. It covers three-table joins, `GROUP BY` with `HAVING`, `IN` lists with column items, and
+  updates that change keys. The last long run did 515,566 statements (256,395 queries) with no
+  differences. CI runs 1,000 new workloads on every push.
 - **Power loss.** `tests/crash.rs` runs workloads on a simulated disk that loses power after a random
   number of writes. Writes that weren't fsynced are then dropped, kept, or torn (including sectors
   landing out of order). After reopening, the data has to match the state after some transaction at
   least as new as the last one whose `COMMIT` returned. To check the test itself, I removed the fsync
-  and then the checksum check; it caught each one within a second.
+  and then the checksum check; it caught each one within a second. `tests/crash_repeated.rs` also
+  cuts the power again during recovery, several times in a row.
+- **I/O errors.** A failed fsync or a full disk is different from a power cut, because the program
+  keeps running. `tests/io_errors.rs` injects these and checks that a `COMMIT` that returned an
+  error never shows up after a restart, and that one that returned OK always does. After an error
+  the database refuses further writes until it is reopened, so recovery can rebuild its state from
+  the files.
 - **B+tree.** Random inserts, deletes and range scans compared against Rust's `BTreeMap`, with a
   full invariant check (key order, ranges, equal leaf depth, leaf chain).
 
@@ -79,10 +86,22 @@ node fuzz/differential.mjs 300 150     # compare with SQLite (needs Node 22+)
 sh scripts/build-web.sh && node scripts/serve.mjs   # demo at localhost:4173
 ```
 
+## Bugs found by review
+
+I had two separate reviews done of the storage layer and the SQL layer once the tests above passed.
+They found real bugs, all now fixed with a test each:
+
+- A failed fsync while the log was being reset could lose committed data, and a failed checkpoint
+  made `COMMIT` report an error for a transaction that was in fact durable.
+- `LEFT JOIN` was parsed as a table alias named `left`, so it silently ran as an inner join.
+- `IN` lists ignored SQLite's type conversion rules in some cases, and `<` bound as loosely as `=`.
+- A few thousand nested parentheses overflowed the stack. Expressions now have a depth limit.
+
 ## Limits
 
 - One connection, one writer.
-- No `REAL` or `BLOB`, no outer joins, no subqueries, single-column indexes only.
+- No `REAL` or `BLOB`, no outer joins, no subqueries, single-column indexes only. Text like
+  `'1.5'` or `'1e3'` stays text where SQLite would turn it into a number.
 - `PRIMARY KEY` has to be `INTEGER` (it becomes the row id).
 - Rows over about 1,000 bytes are rejected because there are no overflow pages.
 - Deletes free space inside a page, but pages are never merged or returned to the file.

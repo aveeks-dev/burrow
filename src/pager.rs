@@ -101,6 +101,7 @@ pub struct Pager {
     in_txn: bool,
     txn_page_count: u32,
     stmt: Option<StmtUndo>,
+    poisoned: Option<String>,
 
     /// Committed page count.
     page_count: u32,
@@ -116,6 +117,9 @@ pub struct Pager {
     pub recovery: RecoveryReport,
     /// When set, every page number fetched is appended here (for the demo).
     pub trace: Option<Vec<u32>>,
+    /// When set, a query that examines more rows than this stops with an
+    /// error. The browser demo uses it so a runaway cross join can't hang the tab.
+    pub row_budget: Option<u64>,
 }
 
 fn frame_crc(chain: u32, header: &[u8], page: &[u8]) -> u32 {
@@ -135,6 +139,7 @@ impl Pager {
             in_txn: false,
             txn_page_count: 0,
             stmt: None,
+            poisoned: None,
             page_count: 0,
             wal_index: HashMap::new(),
             wal_end: 0,
@@ -144,6 +149,7 @@ impl Pager {
             stats: Stats::default(),
             recovery: RecoveryReport::default(),
             trace: None,
+            row_budget: None,
         };
         p.recover()?;
         let header = p.read_raw(HEADER_PAGE)?;
@@ -243,7 +249,24 @@ impl Pager {
         Ok(page)
     }
 
+    /// After an I/O error part-way through a commit or checkpoint, the
+    /// in-memory view may no longer match the files. Refuse to go on; the
+    /// next open rebuilds everything from disk through recovery.
+    fn poison(&mut self, e: &DbError) {
+        if self.poisoned.is_none() {
+            self.poisoned = Some(format!("the database hit an I/O error and must be reopened ({e})"));
+        }
+    }
+
+    fn check_poison(&self) -> Result<()> {
+        match &self.poisoned {
+            Some(m) => Err(DbError::Io(io::Error::other(m.clone()))),
+            None => Ok(()),
+        }
+    }
+
     pub fn get(&mut self, pgno: u32) -> Result<PageRef> {
+        self.check_poison()?;
         if let Some(t) = self.trace.as_mut() {
             t.push(pgno);
         }
@@ -368,6 +391,10 @@ impl Pager {
 
     pub fn commit(&mut self) -> Result<()> {
         assert!(self.in_txn);
+        if let Err(e) = self.check_poison() {
+            self.rollback();
+            return Err(e);
+        }
         if self.dirty.is_empty() && self.txn_page_count == self.page_count {
             self.in_txn = false;
             return Ok(());
@@ -400,9 +427,16 @@ impl Pager {
         }
         let result = self.wal.write_at(off, &out).and_then(|_| self.wal.sync());
         if let Err(e) = result {
-            // The commit did not happen. Leave the log where it was.
+            // Some of the frames may be in the file (or the OS cache) even
+            // though the write or fsync failed. Cut the log back durably so a
+            // transaction we report as failed can't come back after a restart.
             self.rollback();
-            return Err(e.into());
+            let e = DbError::from(e);
+            let undone = self.wal.set_len(self.wal_end).and_then(|_| self.wal.sync());
+            if undone.is_err() {
+                self.poison(&e);
+            }
+            return Err(e);
         }
         self.stats.syncs += 1;
         self.stats.frames_written += pages.len() as u64;
@@ -417,8 +451,10 @@ impl Pager {
         self.page_count = self.txn_page_count;
         self.in_txn = false;
 
+        // The commit is durable now, whatever happens next. A failed
+        // checkpoint poisons the handle but doesn't turn this into an error.
         if (self.wal_end - WAL_HEADER) / FRAME_SIZE >= self.checkpoint_frames {
-            self.checkpoint()?;
+            let _ = self.checkpoint();
         }
         Ok(())
     }
@@ -426,6 +462,15 @@ impl Pager {
     /// Copy the log into the main file and start a new log.
     pub fn checkpoint(&mut self) -> Result<()> {
         assert!(!self.in_txn);
+        self.check_poison()?;
+        let r = self.checkpoint_inner();
+        if let Err(e) = &r {
+            self.poison(e);
+        }
+        r
+    }
+
+    fn checkpoint_inner(&mut self) -> Result<()> {
         let mut entries: Vec<(u32, u64)> = self.wal_index.iter().map(|(&p, &o)| (p, o)).collect();
         entries.sort_unstable();
         let mut buf = [0u8; PAGE_SIZE];

@@ -95,7 +95,8 @@ function renderResult(res, ms) {
     result.innerHTML = `<p class="msg">${esc(res.error)}</p>`;
     plan.textContent = "";
     counters.innerHTML = "";
-    setStatus(res.error, true);
+    const txn = res.inTxn ? " The statements before it ran, and their transaction is still open: run COMMIT or ROLLBACK." : "";
+    setStatus(res.error + txn, true);
     return;
   }
   const outs = res.results;
@@ -107,7 +108,7 @@ function renderResult(res, ms) {
     const body = rows
       .map((r) => `<tr>${r.map((v) => (v === null ? '<td class="null">NULL</td>' : typeof v === "number" ? `<td class="num">${v}</td>` : `<td>${esc(typeof v === "object" ? v.int : v)}</td>`)).join("")}</tr>`)
       .join("");
-    result.innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+    result.innerHTML = `<table><caption class="sr-only">Query result</caption><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
   } else {
     result.innerHTML = `<p class="msg">${esc(messages.join(" · ") || "Done.")}</p>`;
   }
@@ -116,7 +117,7 @@ function renderResult(res, ms) {
 
   const unique = new Set(res.pages);
   const examined = outs.reduce((n, o) => n + o.examined, 0);
-  const returned = shown?.columns.length ? shown.rows.length : null;
+  const returned = shown?.columns.length ? (shown.total ?? shown.rows.length) : null;
   const affected = outs.reduce((n, o) => n + o.affected, 0);
   const cells = [
     [fmt(unique.size), unique.size === 1 ? "page read" : "pages read", "lit"],
@@ -130,13 +131,23 @@ function renderResult(res, ms) {
     .map(([n, label, cls]) => `<div class="counter ${cls ?? ""}"><b>${n}</b><span>${label}</span></div>`)
     .join("");
   const note = messages.length && shown?.columns.length ? ` ${messages.join(" · ")}.` : "";
-  setStatus(`Ran in ${ms.toFixed(1)} ms.${note}`);
+  const txn = res.inTxn ? " A transaction is still open: run COMMIT or ROLLBACK." : "";
+  setStatus(`Ran in ${ms.toFixed(1)} ms.${note}${txn}`);
 }
 
-function run() {
+async function run() {
   const sql = $("sql").value;
   const t = performance.now();
-  const res = db.exec(sql);
+  let res;
+  try {
+    res = db.exec(sql);
+  } catch (e) {
+    // A WebAssembly trap leaves the module unusable. Start a fresh one.
+    setStatus("The engine crashed on that query. Reloading the sample data…", true);
+    await boot();
+    setStatus(`The engine crashed (${e.message}) and was restarted with fresh sample data.`, true);
+    return;
+  }
   const ms = performance.now() - t;
   lastPages = res.pages ?? [];
   schema = db.schema();
@@ -162,7 +173,7 @@ function renderGround() {
   $("trees").innerHTML = schema.trees
     .map(
       (t) =>
-        `<button role="tab" type="button" data-tree="${esc(t.name)}" aria-selected="${t.name === activeTree}" class="${hits.get(t.name) ? "hit" : ""}">${esc(t.name)}<small>${t.kind === "index" ? "index · " : ""}${fmt(t.pages.length)} ${t.pages.length === 1 ? "page" : "pages"}</small></button>`,
+        `<button type="button" data-tree="${esc(t.name)}" aria-pressed="${t.name === activeTree}" class="${hits.get(t.name) ? "hit" : ""}">${esc(t.name)}<small>${t.kind === "index" ? "index · " : ""}${fmt(t.pages.length)} ${t.pages.length === 1 ? "page" : "pages"}</small></button>`,
     )
     .join("");
   const tree = schema.trees.find((t) => t.name === activeTree);
@@ -260,7 +271,7 @@ async function plug(phase) {
   }
   const res = db.plug(`INSERT INTO loans (book_id, member, day) VALUES ${rows.join(",")}`, phase, plugSeed * 2654435761);
   if (!res.ok) {
-    verdict.innerHTML = `<h3>Something went wrong</h3><p>${esc(res.error)}</p>`;
+    verdict.innerHTML = `<h3>The plug stayed in</h3><p>${esc(res.error)}</p>`;
     buttons.forEach((b) => (b.disabled = false));
     return;
   }
@@ -317,6 +328,24 @@ async function plug(phase) {
 
 // ---------------------------------------------------------------------------
 
+let wasmBytes;
+
+/** Start a fresh engine and load the sample library. Returns the load time in ms. */
+async function boot() {
+  db = await loadBurrow(wasmBytes);
+  setStatus("Building the library: 300 authors, 4,000 books, 25,000 loans…");
+  await new Promise((r) => setTimeout(r, 0));
+  const t = performance.now();
+  const res = db.exec(["BEGIN", ...seedSql(), "COMMIT"].join(";\n"));
+  if (!res.ok) {
+    setStatus(`Could not build the sample data: ${res.error}`, true);
+    return null;
+  }
+  lastPages = [];
+  schema = db.schema();
+  return performance.now() - t;
+}
+
 async function main() {
   const examples = $("examples");
   examples.innerHTML = EXAMPLES.map(([label], i) => `<button type="button" data-i="${i}" aria-pressed="false">${esc(label)}</button>`).join("");
@@ -347,18 +376,9 @@ async function main() {
     resizeTimer = setTimeout(() => schema && renderGround(), 120);
   });
 
-  const bytes = await (await fetch("burrow.wasm")).arrayBuffer();
-  db = await loadBurrow(bytes);
-  setStatus("Building the library: 300 authors, 4,000 books, 25,000 loans…");
-  await new Promise((r) => setTimeout(r, 0));
-  const t = performance.now();
-  const seed = seedSql();
-  const res = db.exec(["BEGIN", ...seed, "COMMIT"].join(";\n"));
-  if (!res.ok) {
-    setStatus(`Could not build the sample data: ${res.error}`, true);
-    return;
-  }
-  const loadMs = performance.now() - t;
+  wasmBytes = await (await fetch("burrow.wasm")).arrayBuffer();
+  const loadMs = await boot();
+  if (loadMs === null) return;
   examples.querySelector("button").setAttribute("aria-pressed", "true");
   $("sql").value = EXAMPLES[0][1];
   run();

@@ -48,10 +48,22 @@ impl Database {
         use crate::vfs::DiskFile;
         let mut wal = path.as_os_str().to_owned();
         wal.push("-wal");
-        Self::open_with(
-            Box::new(DiskFile::open(path)?),
-            Box::new(DiskFile::open(std::path::Path::new(&wal))?),
-        )
+        let wal = std::path::PathBuf::from(wal);
+        let created = !path.exists() || !wal.exists();
+        let db = Self::open_with(Box::new(DiskFile::open(path)?), Box::new(DiskFile::open(&wal)?))?;
+        if created {
+            // A new file's directory entry is only durable once the directory
+            // itself is synced (Linux and macOS; Windows has no equivalent).
+            #[cfg(unix)]
+            {
+                let dir = path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(std::path::Path::new("."));
+                std::fs::File::open(dir)?.sync_all()?;
+            }
+        }
+        Ok(db)
     }
 
     pub fn open_with(db: Box<dyn File>, wal: Box<dyn File>) -> Result<Database> {

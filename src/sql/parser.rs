@@ -10,6 +10,8 @@ pub fn parse(src: &str) -> Result<Vec<Stmt>, String> {
         toks,
         pos: 0,
         src_len: src.len(),
+        nesting: 0,
+        operators: 0,
     };
     let mut out = Vec::new();
     loop {
@@ -27,14 +29,54 @@ pub fn parse(src: &str) -> Result<Vec<Stmt>, String> {
 
 /// Words that cannot be used as bare table aliases.
 const RESERVED: &[&str] = &[
-    "select", "from", "where", "group", "having", "order", "limit", "offset", "join", "inner", "cross", "on", "and",
-    "or", "not", "as", "by", "asc", "desc", "is", "in", "between", "like", "null", "values", "set", "union",
+    "select",
+    "from",
+    "where",
+    "group",
+    "having",
+    "order",
+    "limit",
+    "offset",
+    "join",
+    "inner",
+    "cross",
+    "on",
+    "and",
+    "or",
+    "not",
+    "as",
+    "by",
+    "asc",
+    "desc",
+    "is",
+    "in",
+    "between",
+    "like",
+    "null",
+    "values",
+    "set",
+    "union",
+    "left",
+    "right",
+    "full",
+    "outer",
+    "natural",
+    "using",
+    "except",
+    "intersect",
 ];
+
+/// Deepest nesting of parentheses, and most operators in one expression.
+/// Past these the parser gives up instead of overflowing the stack later.
+const MAX_NESTING: usize = 100;
+const MAX_OPERATORS: usize = 1000;
 
 struct Parser {
     toks: Vec<(Tok, usize)>,
     pos: usize,
     src_len: usize,
+    nesting: usize,
+    operators: usize,
 }
 
 impl Parser {
@@ -336,8 +378,8 @@ impl Parser {
                 } else if self.is_kw("cross") && self.is_kw_at(1, "join") {
                     self.pos += 2;
                     from.push(self.table_ref()?);
-                } else if self.is_kw("left") || self.is_kw("right") || self.is_kw("full") {
-                    return Err("only inner joins are supported".into());
+                } else if ["left", "right", "full", "natural"].iter().any(|k| self.is_kw(k)) {
+                    return Err("only inner joins are supported (no LEFT, RIGHT, FULL or NATURAL)".into());
                 } else {
                     break;
                 }
@@ -406,12 +448,31 @@ impl Parser {
     // -- expressions, lowest precedence first --------------------------------
 
     pub fn expr(&mut self) -> Result<Expr, String> {
-        self.or()
+        if self.nesting == 0 {
+            self.operators = 0;
+        }
+        if self.nesting >= MAX_NESTING {
+            return Err("expression nested too deeply".into());
+        }
+        self.nesting += 1;
+        let r = self.or();
+        self.nesting -= 1;
+        r
+    }
+
+    /// Count one operator node; long chains make deep trees just like nesting.
+    fn op(&mut self) -> Result<(), String> {
+        self.operators += 1;
+        if self.operators > MAX_OPERATORS {
+            return Err(format!("expression too large (more than {MAX_OPERATORS} operators)"));
+        }
+        Ok(())
     }
 
     fn or(&mut self) -> Result<Expr, String> {
         let mut l = self.and()?;
         while self.eat_kw("or") {
+            self.op()?;
             l = Expr::bin(BinOp::Or, l, self.and()?);
         }
         Ok(l)
@@ -420,6 +481,7 @@ impl Parser {
     fn and(&mut self) -> Result<Expr, String> {
         let mut l = self.not()?;
         while self.eat_kw("and") {
+            self.op()?;
             l = Expr::bin(BinOp::And, l, self.not()?);
         }
         Ok(l)
@@ -427,21 +489,21 @@ impl Parser {
 
     fn not(&mut self) -> Result<Expr, String> {
         if self.eat_kw("not") {
+            self.op()?;
             return Ok(Expr::Not(Box::new(self.not()?)));
         }
         self.comparison()
     }
 
+    /// `=`, `<>`, IS, IN, LIKE and BETWEEN. As in SQLite, these bind more
+    /// loosely than `<`, `<=`, `>`, `>=`, so `2 = 1 < 3` is `2 = (1 < 3)`.
     fn comparison(&mut self) -> Result<Expr, String> {
-        let mut l = self.additive()?;
+        let mut l = self.relational()?;
         loop {
+            self.op()?;
             let op = match self.peek() {
                 Some(Tok::Sym("=" | "==")) => BinOp::Eq,
                 Some(Tok::Sym("!=" | "<>")) => BinOp::Ne,
-                Some(Tok::Sym("<")) => BinOp::Lt,
-                Some(Tok::Sym("<=")) => BinOp::Le,
-                Some(Tok::Sym(">")) => BinOp::Gt,
-                Some(Tok::Sym(">=")) => BinOp::Ge,
                 _ => {
                     if self.eat_kw("is") {
                         let negated = self.eat_kw("not");
@@ -472,9 +534,9 @@ impl Parser {
                         continue;
                     }
                     if self.eat_kw("between") {
-                        let lo = self.additive()?;
+                        let lo = self.relational()?;
                         self.expect_kw("and")?;
-                        let hi = self.additive()?;
+                        let hi = self.relational()?;
                         l = Expr::Between {
                             expr: Box::new(l),
                             lo: Box::new(lo),
@@ -484,7 +546,7 @@ impl Parser {
                         continue;
                     }
                     if self.eat_kw("like") {
-                        let pattern = self.additive()?;
+                        let pattern = self.relational()?;
                         l = Expr::Like {
                             expr: Box::new(l),
                             pattern: Box::new(pattern),
@@ -506,9 +568,26 @@ impl Parser {
                         };
                         continue;
                     }
+                    self.operators -= 1;
                     return Ok(l);
                 }
             };
+            self.pos += 1;
+            l = Expr::bin(op, l, self.relational()?);
+        }
+    }
+
+    fn relational(&mut self) -> Result<Expr, String> {
+        let mut l = self.additive()?;
+        loop {
+            let op = match self.peek() {
+                Some(Tok::Sym("<")) => BinOp::Lt,
+                Some(Tok::Sym("<=")) => BinOp::Le,
+                Some(Tok::Sym(">")) => BinOp::Gt,
+                Some(Tok::Sym(">=")) => BinOp::Ge,
+                _ => return Ok(l),
+            };
+            self.op()?;
             self.pos += 1;
             l = Expr::bin(op, l, self.additive()?);
         }
@@ -524,6 +603,7 @@ impl Parser {
             } else {
                 return Ok(l);
             };
+            self.op()?;
             l = Expr::bin(op, l, self.multiplicative()?);
         }
     }
@@ -540,6 +620,7 @@ impl Parser {
             } else {
                 return Ok(l);
             };
+            self.op()?;
             l = Expr::bin(op, l, self.concat()?);
         }
     }
@@ -547,6 +628,7 @@ impl Parser {
     fn concat(&mut self) -> Result<Expr, String> {
         let mut l = self.unary()?;
         while self.eat_sym("||") {
+            self.op()?;
             l = Expr::bin(BinOp::Concat, l, self.unary()?);
         }
         Ok(l)
@@ -554,6 +636,7 @@ impl Parser {
 
     fn unary(&mut self) -> Result<Expr, String> {
         if self.eat_sym("-") {
+            self.op()?;
             // Fold negative literals so -9223372036854775808 style values stay ints.
             return Ok(match self.unary()? {
                 Expr::Lit(Value::Int(n)) if n != i64::MIN => Expr::Lit(Value::Int(-n)),
@@ -561,6 +644,7 @@ impl Parser {
             });
         }
         if self.eat_sym("+") {
+            self.op()?;
             return self.unary();
         }
         self.primary()

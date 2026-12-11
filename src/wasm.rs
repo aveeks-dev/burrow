@@ -23,11 +23,19 @@ thread_local! {
     static OUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
+/// A query that examines more rows than this stops with an error, so a join
+/// missing its ON condition can't freeze the page.
+const ROW_BUDGET: u64 = 300_000;
+
+/// Only this many result rows are sent to the page; `total` has the real count.
+const MAX_ROWS_SENT: usize = 500;
+
 fn fresh() -> Demo {
     let power = Rc::new(RefCell::new(SimState::default()));
     let dbf = SimFile::new(power.clone());
     let walf = SimFile::new(power.clone());
-    let db = Database::open_with(Box::new(dbf.clone()), Box::new(walf.clone())).expect("open");
+    let mut db = Database::open_with(Box::new(dbf.clone()), Box::new(walf.clone())).expect("open");
+    db.pager.row_budget = Some(ROW_BUDGET);
     Demo { db, dbf, walf, power }
 }
 
@@ -117,11 +125,15 @@ fn json_output(out: &mut String, o: &Output) {
     out.push_str("{\"columns\":");
     json_list(out, &o.columns, |out, c| json_str(out, c));
     out.push_str(",\"rows\":");
-    json_list(out, &o.rows, |out, r| json_list(out, r, json_value));
+    json_list(out, &o.rows[..o.rows.len().min(MAX_ROWS_SENT)], |out, r| {
+        json_list(out, r, json_value)
+    });
     let _ = write!(
         out,
-        ",\"affected\":{},\"examined\":{},\"message\":",
-        o.affected, o.rows_examined
+        ",\"total\":{},\"affected\":{},\"examined\":{},\"message\":",
+        o.rows.len(),
+        o.affected,
+        o.rows_examined
     );
     json_str(out, &o.message);
     out.push_str(",\"plan\":");
@@ -137,7 +149,10 @@ pub extern "C" fn exec(ptr: *mut u8, len: usize) -> *const u8 {
         let before = d.db.stats();
         d.db.pager.trace = Some(Vec::new());
         let r = d.db.execute(&sql);
-        let pages = d.db.pager.trace.take().unwrap_or_default();
+        // The page only needs the set of pages touched.
+        let mut pages = d.db.pager.trace.take().unwrap_or_default();
+        pages.sort_unstable();
+        pages.dedup();
         let after = d.db.stats();
         let mut out = String::new();
         match &r {
@@ -269,7 +284,8 @@ pub extern "C" fn plug(ptr: *mut u8, len: usize, phase: u32, seed: u32) -> *cons
     let s = with_demo(|d| {
         let mut out = String::from("{");
         if d.db.in_transaction() {
-            let _ = d.db.execute("ROLLBACK");
+            out.push_str("\"ok\":false,\"error\":\"A transaction is still open in the console. Run COMMIT or ROLLBACK there first.\"}");
+            return out;
         }
         let r = d.db.execute("BEGIN").and_then(|_| d.db.execute(&sql));
         if let Err(e) = r {
@@ -298,6 +314,7 @@ pub extern "C" fn plug(ptr: *mut u8, len: usize, phase: u32, seed: u32) -> *cons
         match Database::open_with(Box::new(d.dbf.clone()), Box::new(d.walf.clone())) {
             Ok(mut db) => {
                 db.pager.checkpoint_frames = saved;
+                db.pager.row_budget = Some(ROW_BUDGET);
                 let rep = db.pager.recovery.clone();
                 let check = db.integrity_check();
                 let _ = write!(

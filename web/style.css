@@ -365,7 +365,7 @@ textarea {
   border-color: var(--lamp);
 }
 
-.trees button[aria-selected="true"] {
+.trees button[aria-pressed="true"] {
   background: #f6efe6;
   color: var(--loam);
   border-color: #f6efe6;
@@ -718,4 +718,13 @@ textarea {
   .frames.dark {
     transition: none;
   }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
