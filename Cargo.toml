@@ -1,0 +1,22 @@
+[package]
+name = "burrow"
+version = "0.1.0"
+edition = "2021"
+description = "A small relational database written from scratch: B+tree storage, write-ahead log, SQL."
+license = "MIT"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "burrow"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[profile.test]
+opt-level = 2
