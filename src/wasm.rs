@@ -1,7 +1,7 @@
 //! WebAssembly interface for the browser demo and the SQLite comparison
 //! tests. Strings go in and out through linear memory; results are JSON.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
 use std::rc::Rc;
 
@@ -20,22 +20,43 @@ struct Demo {
 
 thread_local! {
     static DEMO: RefCell<Option<Demo>> = const { RefCell::new(None) };
+    static LIMITS: Cell<Limits> = const {
+        Cell::new(Limits {
+            row_budget: Some(300_000),
+            max_rows_sent: 500,
+        })
+    };
     static OUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
-/// A query that examines more rows than this stops with an error, so a join
-/// missing its ON condition can't freeze the page.
-const ROW_BUDGET: u64 = 300_000;
+/// Guards for the browser page. A query that examines more than `row_budget`
+/// rows stops with an error, so a join missing its ON condition can't freeze
+/// the tab, and only `max_rows_sent` result rows are sent back (`total` has the
+/// real count). The SQLite comparison turns both off with `set_limits(0, 0)`.
+#[derive(Clone, Copy)]
+struct Limits {
+    row_budget: Option<u64>,
+    max_rows_sent: usize,
+}
 
-/// Only this many result rows are sent to the page; `total` has the real count.
-const MAX_ROWS_SENT: usize = 500;
+/// Change the page guards; 0 means no limit.
+#[no_mangle]
+pub extern "C" fn set_limits(row_budget: u32, max_rows_sent: u32) {
+    LIMITS.set(Limits {
+        row_budget: (row_budget > 0).then_some(row_budget as u64),
+        max_rows_sent: if max_rows_sent == 0 {
+            usize::MAX
+        } else {
+            max_rows_sent as usize
+        },
+    });
+}
 
 fn fresh() -> Demo {
     let power = Rc::new(RefCell::new(SimState::default()));
     let dbf = SimFile::new(power.clone());
     let walf = SimFile::new(power.clone());
-    let mut db = Database::open_with(Box::new(dbf.clone()), Box::new(walf.clone())).expect("open");
-    db.pager.row_budget = Some(ROW_BUDGET);
+    let db = Database::open_with(Box::new(dbf.clone()), Box::new(walf.clone())).expect("open");
     Demo { db, dbf, walf, power }
 }
 
@@ -125,9 +146,11 @@ fn json_output(out: &mut String, o: &Output) {
     out.push_str("{\"columns\":");
     json_list(out, &o.columns, |out, c| json_str(out, c));
     out.push_str(",\"rows\":");
-    json_list(out, &o.rows[..o.rows.len().min(MAX_ROWS_SENT)], |out, r| {
-        json_list(out, r, json_value)
-    });
+    json_list(
+        out,
+        &o.rows[..o.rows.len().min(LIMITS.get().max_rows_sent)],
+        |out, r| json_list(out, r, json_value),
+    );
     let _ = write!(
         out,
         ",\"total\":{},\"affected\":{},\"examined\":{},\"message\":",
@@ -147,6 +170,7 @@ pub extern "C" fn exec(ptr: *mut u8, len: usize) -> *const u8 {
     let sql = input(ptr, len);
     let s = with_demo(|d| {
         let before = d.db.stats();
+        d.db.pager.row_budget = LIMITS.get().row_budget;
         d.db.pager.trace = Some(Vec::new());
         let r = d.db.execute(&sql);
         // The page only needs the set of pages touched.
@@ -314,7 +338,6 @@ pub extern "C" fn plug(ptr: *mut u8, len: usize, phase: u32, seed: u32) -> *cons
         match Database::open_with(Box::new(d.dbf.clone()), Box::new(d.walf.clone())) {
             Ok(mut db) => {
                 db.pager.checkpoint_frames = saved;
-                db.pager.row_budget = Some(ROW_BUDGET);
                 let rep = db.pager.recovery.clone();
                 let check = db.integrity_check();
                 let _ = write!(

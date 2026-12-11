@@ -17,6 +17,8 @@ const FIRST = Number(process.argv[4] ?? 1);
 
 const wasm = readFileSync(new URL("../target/wasm32-unknown-unknown/release/burrow.wasm", import.meta.url));
 const burrow = await loadBurrow(wasm);
+// The demo page caps result size; the comparison needs everything.
+burrow.setLimits(0, 0);
 
 // SplitMix64 on BigInt is slow; a 32-bit xorshift is plenty here.
 function rng(seed) {
@@ -174,7 +176,14 @@ function write(r) {
     case 0: case 1: case 2:
       return insert(r, t, r.chance(0.4));
     case 3: case 4: {
-      const [c, ty] = r.chance(0.1) ? cols[0] : r.pick(cols.slice(1));
+      if (r.chance(0.1)) {
+        // Changing the primary key of several rows at once can collide halfway
+        // through, and whether it does depends on the order rows are visited,
+        // which is up to each planner. Change one row at a time instead.
+        const v = r.chance(0.5) ? literal(r, "INTEGER") : scalar(r, tables, 1);
+        return `UPDATE ${t} SET id = ${v} WHERE id = ${r.int(1, 40)}`;
+      }
+      const [c, ty] = r.pick(cols.slice(1));
       const v = r.chance(0.5) ? literal(r, ty) : scalar(r, tables, 1);
       return `UPDATE ${t} SET ${c} = ${v}${r.chance(0.8) ? ` WHERE ${predicate(r, tables, 1)}` : ""}`;
     }

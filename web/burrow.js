@@ -16,5 +16,7 @@ export async function loadBurrow(source) {
     schema: () => read(ex.schema()),
     reset: () => ex.reset(),
     plug: (sql, phase, seed) => read(ex.plug(...pass(sql), phase, seed >>> 0)),
+    // Page guards: stop queries past rowBudget rows examined, send at most maxRows rows. 0 = off.
+    setLimits: (rowBudget, maxRows) => ex.set_limits(rowBudget >>> 0, maxRows >>> 0),
   };
 }

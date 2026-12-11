@@ -38,7 +38,7 @@ one reads, add an index and watch the page count drop, and cut the power in the 
 - **Against SQLite.** `fuzz/differential.mjs` generates random schemas, data, writes and queries,
   runs every statement on Burrow and on SQLite, and stops at the first difference in results or
   errors. It covers three-table joins, `GROUP BY` with `HAVING`, `IN` lists with column items, and
-  updates that change keys. The last long run did 515,566 statements (256,395 queries) with no
+  updates that change keys. The last long run did 1,031,069 statements (513,182 queries) with no
   differences. CI runs 1,000 new workloads on every push.
 - **Power loss.** `tests/crash.rs` runs workloads on a simulated disk that loses power after a random
   number of writes. Writes that weren't fsynced are then dropped, kept, or torn (including sectors
