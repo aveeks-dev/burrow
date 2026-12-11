@@ -28,3 +28,24 @@ jobs:
         run: cargo build --release --lib --target wasm32-unknown-unknown
       - name: Compare against SQLite (1000 random workloads)
         run: node fuzz/differential.mjs 1000 150 "$GITHUB_RUN_NUMBER"
+
+  # Rebuild the demo and publish web/ to the gh-pages branch (GitHub Pages).
+  pages:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - run: sh scripts/build-web.sh
+      - name: Publish
+        working-directory: web
+        run: |
+          git init -q -b gh-pages
+          git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -q -m "Deploy ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages

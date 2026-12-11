@@ -4,7 +4,7 @@ A small relational database I wrote from scratch in Rust. It stores tables in B+
 uses a write-ahead log so a power cut can't lose committed data, and runs a subset of SQL through a
 query planner. No dependencies.
 
-Demo: https://burrow-db.vercel.app
+Demo: https://aveeks-dev.github.io/burrow/
 
 The demo runs the real engine compiled to WebAssembly. You can run queries and see which pages each
 one reads, add an index and watch the page count drop, and cut the power in the middle of a commit.
