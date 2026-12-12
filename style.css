@@ -1,0 +1,730 @@
+/* Burrow demo. The page is a cross-section of the ground: the console sits on
+   the surface, the B+tree's pages are chambers in the soil below, and the log
+   is bedrock. Lit chambers are pages the last query read. */
+
+:root {
+  --sky: #dde5e9;
+  --sky-deep: #c9d5db;
+  --ink: #1b2124;
+  --ink-soft: #4a565c;
+  --clay: #8a6e55;
+  --earth: #62503f;
+  --loam: #3e3128;
+  --rock: #2b2f33;
+  --rock-2: #363b40;
+  --lamp: #ffcf33;
+  --lamp-dim: #b8952a;
+  --root: #a88b6a;
+  --bad: #ff7a5c;
+  --mono: "Recursive", ui-monospace, monospace;
+  --sans: "Recursive", system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: var(--sky);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-variation-settings: "CASL" 0.25, "MONO" 0;
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+code,
+kbd,
+pre,
+textarea,
+.mono {
+  font-family: var(--mono);
+  font-variation-settings: "MONO" 1, "CASL" 0;
+}
+
+a {
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 3px solid var(--lamp);
+  outline-offset: 2px;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+/* ---- header ---------------------------------------------------------- */
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px clamp(16px, 4vw, 48px);
+}
+
+.mark {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 800;
+  font-size: 20px;
+  text-decoration: none;
+  font-variation-settings: "CASL" 0.6, "MONO" 0;
+}
+
+.mark svg {
+  width: 28px;
+  height: 28px;
+}
+
+.top nav {
+  display: flex;
+  gap: clamp(12px, 2.5vw, 28px);
+  font-size: 15px;
+}
+
+.top nav a {
+  text-decoration: none;
+  color: var(--ink-soft);
+}
+
+.top nav a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+/* ---- surface ----------------------------------------------------------- */
+
+.surface {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  grid-template-areas:
+    "intro answer"
+    "console answer";
+  gap: 24px clamp(24px, 4vw, 56px);
+  padding: 12px clamp(16px, 4vw, 48px) 40px;
+  align-items: start;
+}
+
+.intro {
+  grid-area: intro;
+}
+
+.intro h1 {
+  font-size: clamp(34px, 4.6vw, 58px);
+  line-height: 1.02;
+  font-weight: 850;
+  letter-spacing: -0.02em;
+  margin: 8px 0 16px;
+  font-variation-settings: "CASL" 0.4, "MONO" 0;
+  text-wrap: balance;
+  max-width: 15ch;
+}
+
+.intro p {
+  margin: 0;
+  max-width: 56ch;
+  color: var(--ink-soft);
+}
+
+.console {
+  grid-area: console;
+}
+
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.examples button {
+  font: inherit;
+  font-size: 13.5px;
+  border: 1px solid #9fb0b8;
+  background: transparent;
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 4px 11px;
+  cursor: pointer;
+}
+
+.examples button:hover {
+  background: var(--sky-deep);
+}
+
+.examples button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--sky);
+  border-color: var(--ink);
+}
+
+textarea {
+  display: block;
+  width: 100%;
+  min-height: 118px;
+  resize: vertical;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  background: #f4f7f8;
+  color: var(--ink);
+  padding: 12px 14px;
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+
+.run-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 10px;
+}
+
+.run {
+  font: inherit;
+  font-weight: 750;
+  background: var(--ink);
+  color: var(--sky);
+  border: 0;
+  border-radius: 8px;
+  padding: 9px 16px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.run:hover {
+  background: #2f393d;
+}
+
+.run kbd {
+  font-size: 12px;
+  opacity: 0.7;
+  margin-left: 6px;
+}
+
+.status {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.status.error {
+  color: #a3341c;
+}
+
+.answer {
+  grid-area: answer;
+  min-width: 0;
+  padding-top: 8px;
+}
+
+.counters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin-bottom: 14px;
+  min-height: 52px;
+}
+
+.counter {
+  display: flex;
+  flex-direction: column;
+}
+
+.counter b {
+  font-family: var(--mono);
+  font-variation-settings: "MONO" 1;
+  font-size: 26px;
+  line-height: 1.1;
+  font-weight: 700;
+}
+
+.counter span {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.counter.lit b {
+  color: var(--earth);
+}
+
+.result {
+  max-height: 290px;
+  overflow: auto;
+  border-radius: 8px;
+  background: #f4f7f8;
+  border: 1px solid #b4c3ca;
+}
+
+.result:empty {
+  display: none;
+}
+
+.result table {
+  border-collapse: collapse;
+  width: 100%;
+  font-family: var(--mono);
+  font-variation-settings: "MONO" 1;
+  font-size: 13.5px;
+}
+
+.result th,
+.result td {
+  text-align: left;
+  padding: 5px 12px;
+  white-space: nowrap;
+  border-bottom: 1px solid #d3dde1;
+}
+
+.result th {
+  position: sticky;
+  top: 0;
+  background: #e7edf0;
+  font-weight: 700;
+}
+
+.result td.num {
+  text-align: right;
+}
+
+.result .null {
+  color: #8a979d;
+}
+
+.result .msg {
+  padding: 10px 12px;
+  font-size: 14px;
+  margin: 0;
+}
+
+.plan {
+  margin: 12px 0 0;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+  white-space: pre-wrap;
+}
+
+/* ---- the ground ---------------------------------------------------------- */
+
+.ground {
+  background: var(--clay);
+  color: #f6efe6;
+  position: relative;
+  /* the horizon: an uneven top edge */
+  clip-path: polygon(0 14px, 9% 4px, 22% 12px, 37% 2px, 52% 10px, 66% 0, 81% 9px, 93% 3px, 100% 11px, 100% 100%, 0 100%);
+  padding-top: 34px;
+}
+
+.ground-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px 24px;
+  padding: 0 clamp(16px, 4vw, 48px) 14px;
+}
+
+.trees {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.trees button {
+  font: inherit;
+  font-size: 14px;
+  color: #f6efe6;
+  background: transparent;
+  border: 1px solid rgba(246, 239, 230, 0.35);
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.trees button small {
+  opacity: 0.7;
+  margin-left: 4px;
+  font-family: var(--mono);
+  font-variation-settings: "MONO" 1;
+}
+
+.trees button.hit {
+  border-color: var(--lamp);
+}
+
+.trees button[aria-pressed="true"] {
+  background: #f6efe6;
+  color: var(--loam);
+  border-color: #f6efe6;
+}
+
+.legend {
+  margin: 0;
+  font-size: 14px;
+  color: #eadfce;
+}
+
+.legend b {
+  color: var(--lamp);
+}
+
+.strata {
+  position: relative;
+}
+
+.stratum {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-content: center;
+  gap: 6px;
+  padding: 22px clamp(16px, 4vw, 48px);
+  min-height: 92px;
+}
+
+.stratum:nth-of-type(1) {
+  background: var(--clay);
+}
+.stratum:nth-of-type(2) {
+  background: var(--earth);
+}
+.stratum:nth-of-type(3) {
+  background: var(--loam);
+}
+.stratum:nth-of-type(n + 4) {
+  background: #30261f;
+}
+
+.stratum .depth {
+  position: absolute;
+  left: clamp(16px, 4vw, 48px);
+  top: 8px;
+  font-size: 12px;
+  color: rgba(246, 239, 230, 0.6);
+}
+
+.page {
+  position: relative;
+  z-index: 3;
+  border-radius: 7px;
+  background: rgba(20, 14, 10, 0.32);
+  border: 1px solid rgba(246, 239, 230, 0.16);
+  color: #eadfce;
+  font-family: var(--mono);
+  font-variation-settings: "MONO" 1;
+  font-size: 11.5px;
+  line-height: 1.35;
+  padding: 6px 8px;
+  min-width: 112px;
+  max-width: 190px;
+}
+
+.page .pg {
+  font-weight: 700;
+  color: #f6efe6;
+}
+
+.page .keys {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+
+.page .fill {
+  display: block;
+  height: 3px;
+  margin-top: 5px;
+  border-radius: 2px;
+  background: rgba(246, 239, 230, 0.18);
+}
+
+.page .fill i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--root);
+}
+
+/* Many leaves: draw them as small chambers. */
+.stratum.dense .page {
+  min-width: 0;
+  width: 26px;
+  height: 18px;
+  padding: 0;
+  border-radius: 4px;
+}
+
+.stratum.dense .page > * {
+  display: none;
+}
+
+.page.lit {
+  background: var(--lamp);
+  border-color: var(--lamp);
+  color: var(--loam);
+  box-shadow: 0 0 0 3px rgba(255, 207, 51, 0.25), 0 0 18px rgba(255, 207, 51, 0.55);
+}
+
+.page.lit .pg {
+  color: var(--loam);
+}
+
+.page.lit .fill {
+  background: rgba(62, 49, 40, 0.2);
+}
+
+.page.lit .fill i {
+  background: var(--loam);
+}
+
+.tunnels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.tunnels path {
+  fill: none;
+  stroke: var(--lamp);
+  stroke-width: 2;
+  stroke-opacity: 0.75;
+  stroke-dasharray: 4 5;
+}
+
+.ground-note {
+  margin: 0;
+  padding: 10px clamp(16px, 4vw, 48px) 26px;
+  background: var(--loam);
+  font-size: 14px;
+  color: #d9cbb6;
+}
+
+/* ---- bedrock: the log -------------------------------------------------- */
+
+.bedrock {
+  background: var(--rock);
+  color: #e3e7ea;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 32px clamp(24px, 4vw, 56px);
+  padding: 56px clamp(16px, 4vw, 48px) 64px;
+}
+
+.bedrock h2,
+.inside h2 {
+  font-size: clamp(28px, 3vw, 38px);
+  line-height: 1.1;
+  margin: 0 0 14px;
+  font-weight: 850;
+  font-variation-settings: "CASL" 0.4, "MONO" 0;
+}
+
+.bed-text p {
+  margin: 0 0 18px;
+  max-width: 58ch;
+  color: #b9c2c7;
+}
+
+.plug-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.plug {
+  font: inherit;
+  font-weight: 750;
+  border: 2px solid var(--lamp);
+  background: var(--lamp);
+  color: var(--rock);
+  border-radius: 8px;
+  padding: 10px 16px;
+  cursor: pointer;
+}
+
+.plug.ghost {
+  background: transparent;
+  color: var(--lamp);
+}
+
+.plug:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.fine {
+  font-size: 13.5px;
+  color: #8f9aa0;
+  margin-top: 10px !important;
+}
+
+.log {
+  min-width: 0;
+}
+
+.frames {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14px, 1fr));
+  gap: 3px;
+  padding: 14px;
+  background: var(--rock-2);
+  border-radius: 10px;
+  min-height: 120px;
+  align-content: start;
+}
+
+.frame {
+  height: 18px;
+  border-radius: 3px;
+  background: #59626a;
+}
+
+.frame.new {
+  background: var(--lamp-dim);
+}
+
+.frame.ok {
+  background: var(--lamp);
+}
+
+.frame.lost {
+  background: transparent;
+  border: 1px dashed #7b868d;
+}
+
+.frame.torn {
+  background: repeating-linear-gradient(135deg, var(--bad) 0 3px, transparent 3px 6px);
+}
+
+.frames.dark {
+  filter: brightness(0.25);
+  transition: filter 60ms;
+}
+
+.log-caption {
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  color: #8f9aa0;
+}
+
+.verdict {
+  margin-top: 16px;
+  min-height: 90px;
+}
+
+.verdict h3 {
+  margin: 0 0 6px;
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.verdict p {
+  margin: 0 0 6px;
+  color: #b9c2c7;
+  max-width: 62ch;
+}
+
+.verdict .key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 13px;
+  color: #8f9aa0;
+  margin-top: 10px;
+}
+
+.verdict .key i {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  vertical-align: -1px;
+  margin-right: 5px;
+}
+
+/* ---- how it works ----------------------------------------------------- */
+
+.inside {
+  padding: 56px clamp(16px, 4vw, 48px) 40px;
+}
+
+.layers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 28px clamp(20px, 3vw, 40px);
+}
+
+.layers h3 {
+  font-size: 18px;
+  margin: 0 0 6px;
+  font-weight: 800;
+}
+
+.layers p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding: 20px clamp(16px, 4vw, 48px) 32px;
+  border-top: 1px solid #b4c3ca;
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.foot p {
+  margin: 0;
+}
+
+@media (max-width: 860px) {
+  .surface {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "intro" "console" "answer";
+  }
+  .bedrock {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .top nav a:first-child {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .frames.dark {
+    transition: none;
+  }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
