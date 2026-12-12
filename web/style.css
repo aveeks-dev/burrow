@@ -129,7 +129,7 @@ a {
   margin: 8px 0 16px;
   font-variation-settings: "CASL" 0.4, "MONO" 0;
   text-wrap: balance;
-  max-width: 13ch;
+  max-width: 15ch;
 }
 
 .intro p {

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Burrow: a database written from scratch</title>
+    <title>Burrow: see the pages behind every query</title>
     <meta name="description" content="A relational database written from scratch in Rust: B+tree storage, a write-ahead log that survives power loss, and SQL. Running in your browser." />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%233e3128'/%3E%3Crect x='6' y='6' width='8' height='6' rx='2' fill='%23ffcf33'/%3E%3Crect x='18' y='19' width='8' height='6' rx='2' fill='%23ffcf33'/%3E%3Cpath d='M10 12v4h12v3' stroke='%23ffcf33' stroke-width='2' fill='none'/%3E%3C/svg%3E" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -27,12 +27,12 @@
     <main>
       <section class="surface">
         <div class="intro">
-          <h1>A database I wrote from scratch.</h1>
+          <h1>Every query digs. See how far down it goes.</h1>
           <p>
-            Burrow stores tables in B+trees on 4&nbsp;KB pages, keeps a write-ahead log so a power cut
-            can't corrupt it, and plans and runs SQL. This page runs the real engine, compiled to
-            WebAssembly, on a small library database. Run a query and the ground below shows every page
-            it had to read.
+            Burrow is a SQL database in Rust, running here as WebAssembly on a library of 29,300 rows.
+            Run a query and the ground below lights up each 4&nbsp;KB page it read. Add an index and
+            watch the same question dig through 40 pages instead of 436. Further down, cut the power
+            halfway through a commit and see what the write-ahead log saves.
           </p>
         </div>
 
@@ -123,7 +123,7 @@
     </main>
 
     <footer class="foot">
-      <p>Written in Rust by Aveek Sarkar. About 5,000 lines, no dependencies.</p>
+      <p>About 5,000 lines of Rust, no dependencies. Source and tests on GitHub.</p>
       <a href="https://github.com/aveeks-dev/burrow">github.com/aveeks-dev/burrow</a>
     </footer>
 
