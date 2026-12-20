@@ -728,3 +728,14 @@ textarea {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.index-experiment { padding: clamp(1rem, 4vw, 3rem); border-block: 1px solid #4e5a56; }
+.index-experiment h2,.index-experiment h3 { margin: 0; }
+.index-experiment > p { max-width: 48rem; }
+.index-form,.compare-plans { display: flex; align-items: end; gap: .8rem; flex-wrap: wrap; }
+.index-form label { display: grid; gap: .25rem; }
+.index-form input { width: 8rem; font: inherit; padding: .35rem; border: 1px solid #788980; border-radius: 4px; color: inherit; background: transparent; }
+.compare-plans { align-items: stretch; }
+.compare-plans section { flex: 1 1 15rem; min-width: 0; padding: 1rem; border: 1px solid #627169; border-radius: 6px; }
+.compare-plans meter { width: 100%; }
+.index-experiment pre { white-space: pre-wrap; overflow-wrap: anywhere; }
