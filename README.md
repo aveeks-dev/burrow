@@ -9,6 +9,11 @@ Demo: https://aveeks-dev.github.io/burrow/
 The demo runs the real engine compiled to WebAssembly. You can run queries and see which pages each
 one reads, add an index and watch the page count drop, and cut the power in the middle of a commit.
 
+The index comparison runs the same aggregate against two copies of the library. A lookup for member 42
+touches 40 pages with the index and 436 without it. Expanding to members 1–900 reverses the result:
+695 pages with the index and 436 without it. The browser checks that the results from both plans match.
+Run `node --test scripts/index-experiment.test.mjs` to check the experiment against the WebAssembly engine.
+
 ## What it supports
 
 - `CREATE TABLE`, `CREATE INDEX`, `INSERT`, `UPDATE`, `DELETE`

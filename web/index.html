@@ -18,6 +18,7 @@
         burrow
       </a>
       <nav>
+        <a href="#index-experiment">Compare plans</a>
         <a href="#plug">Pull the plug</a>
         <a href="#inside">How it works</a>
         <a href="https://github.com/aveeks-dev/burrow">Source</a>
@@ -59,6 +60,24 @@
           <p class="legend" id="legend"></p>
         </div>
         <div class="strata" id="strata"></div>
+      </section>
+
+      <section class="index-experiment" id="index-experiment" aria-labelledby="compare-title">
+        <h2 id="compare-title">Index or scan?</h2>
+        <p>Run the same aggregate on two copies of the sample library. Only one has a member index. Expand the range to see how selectivity changes the page cost.</p>
+        <form id="index-form" class="index-form">
+          <label>First member <input id="first-member" type="number" min="1" max="900" value="42" required></label>
+          <label>Last member <input id="last-member" type="number" min="1" max="900" value="42" required></label>
+          <button class="run" id="compare-index" type="submit" disabled>Compare plans</button>
+        </form>
+        <p id="compare-status" role="status"></p>
+        <div id="compare-results" hidden>
+          <pre id="compare-query"></pre>
+          <div class="compare-plans">
+            <section id="compare-scan"><h3>Without member index</h3><meter min="0" max="1" aria-label="Page reads relative to the higher count"></meter><p class="compare-count"></p><pre></pre></section>
+            <section id="compare-index-plan"><h3>With member index</h3><meter min="0" max="1" aria-label="Page reads relative to the higher count"></meter><p class="compare-count"></p><pre></pre></section>
+          </div>
+        </div>
       </section>
 
       <section class="bedrock" id="plug">
