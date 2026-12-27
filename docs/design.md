@@ -24,6 +24,12 @@
   table where they can run, skips the sort when rows already come out in order, and stops scanning
   early for `LIMIT`.
 
+## Reading an EXPLAIN plan
+
+A range scan shows which comparisons set the cursor bounds. For example, `id BETWEEN 2 AND 3` supplies both endpoints and appears once. In `id > 0 AND id BETWEEN 2 AND 3`, the first lower bound wins. The plan shows `RANGE (id > 0 AND id <= 3) FILTER id >= 2`. The filter excludes row 1 even though the cursor can visit it.
+
+The planner tracks each comparison’s source predicate through access selection. This keeps quoted strings containing `AND` intact and lets the [SQL tests](../tests/sql.rs) check when the other half of a range must wait for a joined table. The executor still evaluates the full predicate.
+
 ## Browser experiments
 
 A [dedicated worker](../web/console.js) builds the library and runs one SQL batch at a time. Each reply pairs the result with its tree snapshot. The elapsed query time covers execution in the WebAssembly wrapper, excluding schema inspection, message delivery and rendering. Browsers that block worker startup can run the console on the main thread. An engine crash discards the in-memory database and reloads the samples without resubmitting the query.

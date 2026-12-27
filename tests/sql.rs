@@ -158,3 +158,60 @@ fn aggregates_and_grouping() {
     );
     assert_eq!(ints(&mut db, "SELECT count(DISTINCT team) FROM s"), vec![3]);
 }
+
+#[test]
+fn explain_tracks_range_bounds_by_predicate() {
+    let mut db = Database::open_memory().unwrap();
+    db.execute(
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, label TEXT, v INTEGER);
+                CREATE INDEX by_label ON t(label);
+                INSERT INTO t VALUES (1,'A AND B',2),(2,'C',1),(3,'D',1),(4,'F',2);",
+    )
+    .unwrap();
+    for (predicate, expected, ids) in [
+        ("id BETWEEN 2 AND 3", "ROWID RANGE (id BETWEEN 2 AND 3)", vec![2, 3]),
+        (
+            "label BETWEEN 'A AND B' AND 'D' AND v = 1",
+            "INDEX by_label RANGE (label BETWEEN 'A AND B' AND 'D') FILTER v = 1",
+            vec![2, 3],
+        ),
+        ("label = 'A AND B'", "INDEX by_label (label = 'A AND B')", vec![1]),
+        (
+            "id > 0 AND id BETWEEN 2 AND 3",
+            "ROWID RANGE (id > 0 AND id <= 3) FILTER id >= 2",
+            vec![2, 3],
+        ),
+        (
+            "id < 5 AND id BETWEEN 2 AND 3",
+            "ROWID RANGE (id < 5 AND id >= 2) FILTER id <= 3",
+            vec![2, 3],
+        ),
+        (
+            "id >= 2 AND id <= 3 AND v = 1",
+            "ROWID RANGE (id >= 2 AND id <= 3) FILTER v = 1",
+            vec![2, 3],
+        ),
+    ] {
+        let sql = format!("SELECT id FROM t WHERE {predicate}");
+        let plan = db.query(&format!("EXPLAIN {sql}")).unwrap().plan.join("\n");
+        assert!(plan.ends_with(expected), "{plan}");
+        assert_eq!(ints(&mut db, &sql), ids);
+    }
+}
+
+#[test]
+fn explain_partial_range_defers_the_other_bound_until_join() {
+    let mut db = Database::open_memory().unwrap();
+    db.execute(
+        "CREATE TABLE items (id INTEGER PRIMARY KEY);
+         CREATE TABLE caps (ceiling INTEGER);
+         INSERT INTO items VALUES (1), (2), (3);
+         INSERT INTO caps VALUES (2);",
+    )
+    .unwrap();
+    let sql = "SELECT items.id FROM items JOIN caps ON items.id BETWEEN 2 AND caps.ceiling";
+    let plan = db.query(&format!("EXPLAIN {sql}")).unwrap().plan.join("\n");
+    assert!(plan.contains("ROWID RANGE (items.id >= 2)"), "{plan}");
+    assert!(plan.contains("SCAN caps FILTER items.id <= caps.ceiling"), "{plan}");
+    assert_eq!(ints(&mut db, sql), vec![2]);
+}

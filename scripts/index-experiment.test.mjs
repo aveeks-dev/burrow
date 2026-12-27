@@ -109,3 +109,12 @@ test("every marked leaf corresponds to a physical page in the engine trace", () 
       leaves.filter(p => trace.has(p.pgno)).map(p => Number(p.first)).sort((a,b) => a-b));
   }
 });
+
+test("the displayed member range appears once per plan", () => {
+  const { scan, index } = compareAccess(experiment, 1, 50);
+  for (const plan of [scan.plan, index.plan]) {
+    const text = plan.join("\n");
+    assert.equal(text.match(/member BETWEEN 'member 0001' AND 'member 0050'/g)?.length, 1, text);
+  }
+  assert.doesNotMatch(index.plan.join("\n"), /FILTER/);
+});

@@ -242,7 +242,7 @@ struct Term {
     col: usize, // index in the joined row
     op: BinOp,
     value: BExpr,
-    text: String,
+    source: usize, // position in the original list of conjuncts
 }
 
 fn flip(op: BinOp) -> BinOp {
@@ -258,7 +258,7 @@ fn flip(op: BinOp) -> BinOp {
 /// Find `col op expr` terms where `expr` only uses columns before `limit`.
 fn usable_terms(exprs: &[Expr], scope: &Scope, limit: usize) -> Vec<Term> {
     let mut out = Vec::new();
-    for e in exprs {
+    for (source, e) in exprs.iter().enumerate() {
         let mut push = |col_e: &Expr, op: BinOp, val_e: &Expr| {
             let Expr::Column { table, name } = col_e else { return };
             let Ok(col) = scope.resolve(table.as_deref(), name) else {
@@ -274,12 +274,7 @@ fn usable_terms(exprs: &[Expr], scope: &Scope, limit: usize) -> Vec<Term> {
                 Some(_) if scope.cols[col].ty == Type::Text => return, // numeric affinity wins on the other side
                 _ => BExpr::Affinity(Box::new(value), scope.cols[col].ty),
             };
-            out.push(Term {
-                col,
-                op,
-                value,
-                text: show(e),
-            });
+            out.push(Term { col, op, value, source });
         };
         match e {
             Expr::Binary(op @ (BinOp::Eq | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), l, r) => {
@@ -301,10 +296,10 @@ fn usable_terms(exprs: &[Expr], scope: &Scope, limit: usize) -> Vec<Term> {
     out
 }
 
-fn choose_access(table: &Table, offset: usize, terms: &[Term]) -> (Access, String) {
+fn choose_access(table: &Table, offset: usize, terms: &[Term]) -> (Access, Vec<(usize, BinOp)>) {
     let mine = |c: usize| terms.iter().filter(move |t| t.col == offset + c);
     let ranges = |c: usize| {
-        let (mut lo, mut hi, mut text) = (None, None, Vec::new());
+        let (mut lo, mut hi, mut used) = (None, None, Vec::new());
         for t in mine(c) {
             let b = Some(Bound {
                 expr: t.value.clone(),
@@ -315,13 +310,13 @@ fn choose_access(table: &Table, offset: usize, terms: &[Term]) -> (Access, Strin
                 BinOp::Lt | BinOp::Le if hi.is_none() => hi = b,
                 _ => continue,
             }
-            text.push(t.text.clone());
+            used.push((t.source, t.op));
         }
-        (lo, hi, text.join(" AND "))
+        (lo, hi, used)
     };
     if let Some(pk) = table.pk {
         if let Some(t) = mine(pk).find(|t| t.op == BinOp::Eq) {
-            return (Access::RowidEq(t.value.clone()), t.text.clone());
+            return (Access::RowidEq(t.value.clone()), vec![(t.source, t.op)]);
         }
     }
     for ix in &table.indexes {
@@ -331,18 +326,18 @@ fn choose_access(table: &Table, offset: usize, terms: &[Term]) -> (Access, Strin
                     index: ix.clone(),
                     key: t.value.clone(),
                 },
-                t.text.clone(),
+                vec![(t.source, t.op)],
             );
         }
     }
     if let Some(pk) = table.pk {
-        let (lo, hi, text) = ranges(pk);
+        let (lo, hi, used) = ranges(pk);
         if lo.is_some() || hi.is_some() {
-            return (Access::RowidRange { lo, hi }, text);
+            return (Access::RowidRange { lo, hi }, used);
         }
     }
     for ix in &table.indexes {
-        let (lo, hi, text) = ranges(ix.column);
+        let (lo, hi, used) = ranges(ix.column);
         if lo.is_some() || hi.is_some() {
             return (
                 Access::IndexRange {
@@ -350,11 +345,40 @@ fn choose_access(table: &Table, offset: usize, terms: &[Term]) -> (Access, Strin
                     lo,
                     hi,
                 },
-                text,
+                used,
             );
         }
     }
-    (Access::Full, String::new())
+    (Access::Full, Vec::new())
+}
+
+/// Move labels from FILTER to the access path by predicate identity. SQL
+/// text cannot be split on AND (consider BETWEEN or a quoted string).
+fn describe_access(exprs: &[Expr], used: &[(usize, BinOp)], labels: &mut [Option<String>]) -> String {
+    // The same BETWEEN supplied both bounds. Keep the original SQL once.
+    if let [(a, _), (b, _)] = used {
+        if a == b {
+            return labels[*a].take().unwrap();
+        }
+    }
+    let mut parts = Vec::new();
+    for &(i, op) in used {
+        if let Expr::Between { expr, lo, hi, .. } = &exprs[i] {
+            // Only one bound was usable. The other may run at a later join level.
+            let lower = show(&Expr::bin(BinOp::Ge, (**expr).clone(), (**lo).clone()));
+            let upper = show(&Expr::bin(BinOp::Le, (**expr).clone(), (**hi).clone()));
+            let (key, rest) = if op == BinOp::Ge {
+                (lower, upper)
+            } else {
+                (upper, lower)
+            };
+            parts.push(key);
+            labels[i] = Some(rest);
+        } else {
+            parts.push(labels[i].take().unwrap());
+        }
+    }
+    parts.join(" AND ")
 }
 
 /// Build the nested-loop levels for FROM + WHERE.
@@ -372,6 +396,7 @@ pub fn plan_levels(
     }
     let bound: Vec<BExpr> = exprs.iter().map(|e| bind_plain(e, scope)).collect::<Result<_>>()?;
     let mut placed = vec![false; exprs.len()];
+    let mut labels: Vec<_> = exprs.iter().map(|e| Some(show(e))).collect();
     let mut levels = Vec::new();
     let mut offset = 0;
     for (alias, table) in tables {
@@ -379,16 +404,16 @@ pub fn plan_levels(
         let terms = usable_terms(&exprs, scope, offset);
         // Terms on this table whose value is known before this level runs.
         let terms: Vec<Term> = terms.into_iter().filter(|t| t.col >= offset && t.col < end).collect();
-        let (access, access_text) = choose_access(table, offset, &terms);
+        let (access, used) = choose_access(table, offset, &terms);
+        let access_text = describe_access(&exprs, &used, &mut labels);
         let mut filters = Vec::new();
         let mut filter_text = Vec::new();
         for (i, b) in bound.iter().enumerate() {
             if !placed[i] && b.max_column().is_none_or(|m| m < end) {
                 placed[i] = true;
+                // Always evaluate the original predicate, even if its label moved.
                 filters.push(b.clone());
-                // Still checked, but not repeated in EXPLAIN if the access path uses it.
-                let text = show(&exprs[i]);
-                if !access_text.split(" AND ").any(|t| t == text) {
+                if let Some(text) = labels[i].take() {
                     filter_text.push(text);
                 }
             }
