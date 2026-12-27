@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Burrow: see the pages behind every query</title>
+    <meta name="description" content="A relational database written from scratch in Rust: B+tree storage, a write-ahead log that survives power loss, and SQL. Running in your browser." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%233e3128'/%3E%3Crect x='6' y='6' width='8' height='6' rx='2' fill='%23ffcf33'/%3E%3Crect x='18' y='19' width='8' height='6' rx='2' fill='%23ffcf33'/%3E%3Cpath d='M10 12v4h12v3' stroke='%23ffcf33' stroke-width='2' fill='none'/%3E%3C/svg%3E" />
+    <link rel="preload" href="burrow.wasm" as="fetch" crossorigin />
+    <link rel="preload" href="fonts/recursive-latin-upright.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <a class="mark" href="#" aria-label="Burrow">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="6" fill="#3e3128"/><rect x="6" y="6" width="8" height="6" rx="2" fill="#ffcf33"/><rect x="18" y="19" width="8" height="6" rx="2" fill="#ffcf33"/><path d="M10 12v4h12v3" stroke="#ffcf33" stroke-width="2" fill="none"/></svg>
+        burrow
+      </a>
+      <nav>
+        <a href="#index-experiment">Compare plans</a>
+        <a href="#plug">Pull the plug</a>
+        <a href="#inside">How it works</a>
+        <a href="https://github.com/aveeks-dev/burrow">Source</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="surface">
+        <div class="intro">
+          <h1>See what SQL reads.</h1>
+          <p>
+            Run a Rust database in your browser. Query 29,300 library records and inspect the 4&nbsp;KB pages it reads.
+            <a href="#index-experiment">Compare an index with a full scan.</a>
+          </p>
+        </div>
+
+        <div class="console">
+          <div class="examples" id="examples" role="group" aria-label="Example queries"></div>
+          <div class="editor-bar">
+            <label for="sql">SQL</label>
+            <select id="history" aria-label="Load previous SQL without running it" disabled>
+              <option value="">Query history</option>
+            </select>
+          </div>
+          <textarea id="sql" disabled autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" rows="4"></textarea>
+          <div id="transaction" role="group" aria-label="Transaction controls">
+            <span id="mode" tabindex="-1">Autocommit</span>
+            <button type="button" disabled id="begin">Begin transaction</button>
+            <div class="decisions">
+              <button type="button" disabled hidden id="rollback">Roll back</button>
+              <button type="button" disabled hidden id="commit">Commit</button>
+            </div>
+          </div>
+          <div class="run-row">
+            <button id="run" disabled class="run" type="button">Run <kbd>Ctrl Enter</kbd></button>
+            <p id="status" class="status" role="status" aria-live="polite">Loading the engine…</p>
+          </div>
+        </div>
+
+        <div class="answer">
+          <p id="changes" hidden></p>
+          <p id="batch" hidden></p>
+          <div class="counters" id="counters"></div>
+          <label id="statement-label" hidden>Inspect statement
+            <select id="statement"></select>
+          </label>
+          <div id="result-tools" hidden>
+            <label id="filter-label" hidden>Filter preview
+              <input id="filter-rows" type="search" autocomplete="off" spellcheck="false" placeholder="Find a value" aria-controls="result">
+            </label>
+            <button type="button" id="record-mode" aria-pressed="false" aria-controls="result" hidden>One row at a time</button>
+          </div>
+          <div id="row-window" hidden>
+            <span id="range" role="status"></span>
+            <div>
+              <button id="previous-rows" type="button">Previous</button>
+              <button id="next-rows" type="button">Next</button>
+            </div>
+          </div>
+          <div class="result" id="result" role="region" aria-label="SQL results"></div>
+          <pre class="plan" id="plan" aria-label="Query plan"></pre>
+          <a href="#pages" class="page-link">Inspect the tree pages ↓</a>
+        </div>
+      </section>
+
+      <section class="ground" id="pages" tabindex="-1" aria-label="B+tree pages">
+        <div class="ground-head">
+          <div class="trees" id="trees" role="group" aria-label="Show the pages of a table or index"></div>
+          <p class="legend" id="legend"></p>
+        </div>
+        <div class="inspector" id="inspector" hidden>
+          <div role="status">
+            <strong id="page-path"></strong>
+            <div id="page-info"></div>
+          </div>
+          <button type="button" id="next-read">Next lit page →</button>
+        </div>
+        <p class="ground-guide" id="page-guide">Select a page to inspect it. Left and right move between pages. Up visits the parent, down visits the first child.</p>
+        <div class="strata" id="strata" role="group" aria-label="Tree pages" aria-describedby="page-guide"></div>
+      </section>
+
+      <section class="index-experiment" id="index-experiment" aria-labelledby="compare-title">
+        <h2 id="compare-title">When does an index read more pages?</h2>
+        <p>Search two copies of the same 25,000 loans. Only one has an index on member IDs. Compare any range, then select a bar to inspect a wider search.</p>
+        <form id="index-form" class="index-form">
+          <label>First member <input id="first-member" type="number" min="1" max="900" value="42" required></label>
+          <label>Last member <input id="last-member" type="number" min="1" max="900" value="42" required></label>
+          <button class="run" id="compare-index" type="submit" disabled>Compare plans</button>
+        </form>
+        <p id="compare-status" role="status"></p>
+        <div id="compare-results" hidden>
+          <div class="share-row">
+            <span id="agreement"></span>
+            <button type="button" id="share-range">Copy comparison link</button>
+            <span role="status" id="share-result"></span>
+            <input readonly hidden aria-label="Comparison link" id="report-url">
+          </div>
+          <div class="sweep-panel">
+            <h3>Pages read by member range</h3>
+            <p>Gold bars show the index. The dashed line shows a full scan. Each range starts at member 1 and ends at the number below.</p>
+            <div id="sweep" role="group" aria-label="Compare member ranges"></div>
+            <p id="crossing" role="status"></p>
+          </div>
+          <details id="leaf-inspector">
+            <summary id="leaf-summary">Trace the page count</summary>
+            <p id="leaf-math"></p>
+            <p>Each square is a 4 KB table leaf in loan ID order. The scan visits them all. Filled squares show where the indexed query fetched loan dates.</p>
+            <div id="leaf-map" aria-hidden="true"></div>
+            <label for="leaf-picker">Inspect a table leaf</label>
+            <input id="leaf-picker" type="range" min="1" value="1">
+            <div class="leaf-actions">
+              <button type="button" id="leaf-read">Next read</button>
+              <button type="button" id="leaf-skip">Next skipped</button>
+            </div>
+            <output for="leaf-picker" id="leaf-detail"></output>
+          </details>
+          <pre id="compare-query"></pre>
+          <div class="compare-plans">
+            <section id="compare-scan"><h3>Without member index</h3><meter min="0" max="1" aria-label="Page reads relative to the higher count"></meter><p class="compare-count"></p><pre></pre></section>
+            <section id="compare-index-plan"><h3>With member index</h3><meter min="0" max="1" aria-label="Page reads relative to the higher count"></meter><p class="compare-count"></p><pre></pre></section>
+          </div>
+        </div>
+      </section>
+
+      <section class="bedrock" id="plug">
+        <div class="bed-text">
+          <h2>Pull the plug</h2>
+          <p>Two identical databases start with 400 loans. Both try to add 400 more. Cut power while one is saving the log and just after the other confirms the commit.</p>
+          <button type="button" id="jump-retry" hidden aria-controls="retry">
+            <strong></strong><span></span>
+          </button>
+          <label for="disk-seed">Unsynced writes on the simulated disk</label>
+          <select id="disk-seed">
+            <option value="1">Lost · seed 1</option>
+            <option value="2" selected>Partly written · seed 2</option>
+            <option value="3">Fully written · seed 3</option>
+          </select>
+          <button type="button" disabled class="plug" id="run-cuts">Run both power cuts</button>
+          <button type="button" disabled id="check-patterns" class="plug" aria-controls="patterns">Test 24 patterns</button>
+          <p class="fine">Each run starts fresh. Your SQL console stays untouched.</p>
+        </div>
+        <div class="log">
+          <div id="cut-results" role="group" aria-label="Inspect a recovery">
+            <button type="button" disabled aria-pressed="false"><span>During commit</span><strong>—</strong></button>
+            <button type="button" disabled aria-pressed="false"><span>After commit</span><strong>—</strong></button>
+          </div>
+          <div class="frames" id="frames" aria-hidden="true" hidden></div>
+          <p class="log-caption" id="log-caption">Select a disk pattern and run both trials. Then choose either result to inspect its log.</p>
+          <div class="verdict" id="verdict" role="status" aria-live="polite"></div>
+        </div>
+        <section id="patterns" aria-label="Disk pattern checks" hidden>
+          <h3>Which writes survive?</h3>
+          <p id="pattern-summary" role="status"></p>
+          <progress id="pattern-progress" aria-label="Pairs checked" value="0" max="24"></progress>
+          <p id="pattern-counts"></p>
+          <p>Pick a tile to inspect both logs and retries. Colors show what survived during commit. These fixed cases don’t estimate real disk failure rates.</p>
+          <div id="pattern-grid"></div>
+        </section>
+        <div id="retry" hidden>
+          <h3 id="retry-title" tabindex="-1">What if the client retries?</h3>
+          <p>No confirmation came back. Send the same 400 loans again with two different ID strategies. Each test rolls back to the same recovered data.</p>
+          <div class="retry-options" role="group" aria-label="Inspect retry results">
+            <button type="button" id="fresh" aria-pressed="false">New IDs · 801–1200<strong></strong></button>
+            <button type="button" id="stable" aria-pressed="false">Original IDs · 401–800<strong></strong></button>
+          </div>
+          <p role="status" id="retry-detail"></p>
+          <div id="loan-inspector">
+            <label for="loan-id">Follow loan <strong id="loan-number"></strong></label>
+            <input type="range" id="loan-id" min="401" max="800" value="401" step="1">
+            <table>
+              <caption id="loan-fields"></caption>
+              <thead><tr><th scope="col">Snapshot</th><th scope="col">Stored IDs</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">After restart</th><td id="loan-recovered"></td></tr>
+                <tr><th scope="row">New IDs</th><td id="loan-fresh"></td></tr>
+                <tr><th scope="row">Original IDs</th><td id="loan-stable"></td></tr>
+              </tbody>
+            </table>
+            <p id="loan-match" role="status"></p>
+          </div>
+        </div>
+        <div class="share-row" id="cut-share" hidden>
+          <button type="button" id="share-cut">Copy recovery link</button>
+          <span role="status" id="cut-share-result"></span>
+          <input readonly hidden aria-label="Recovery link" id="cut-url">
+        </div>
+      </section>
+
+      <section class="inside" id="inside">
+        <h2>How it works</h2>
+        <div class="layers">
+          <div>
+            <h3>Pages and the log</h3>
+            <p>
+              The pager keeps a transaction's changed pages in memory and never writes them to the main file
+              early, so rollback is free. COMMIT appends them to the write-ahead log with a running CRC-32
+              over the whole log, then fsyncs. Every 1,000 frames a checkpoint copies them home.
+            </p>
+          </div>
+          <div>
+            <h3>B+trees</h3>
+            <p>
+              Slotted 4 KB pages, keys compared as raw bytes. Values are encoded so byte order equals SQL
+              order, which lets one tree code path serve tables, indexes and composite keys. Leaves are
+              linked for range scans.
+            </p>
+          </div>
+          <div>
+            <h3>SQL</h3>
+            <p>
+              A hand-written lexer and recursive-descent parser, then a planner that picks row id lookups,
+              index seeks or range scans and turns joins into index nested loops. GROUP BY, ORDER BY,
+              DISTINCT, LIMIT, transactions and EXPLAIN all work.
+            </p>
+          </div>
+          <div>
+            <h3>Testing</h3>
+            <p>
+              A fuzzer runs random schemas, writes and queries on Burrow and SQLite side by side and fails on
+              any difference: 500,000+ statements, no mismatches. A crash test cuts power at random points in
+              400 workloads and checks that no committed transaction is ever lost.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <p>About 5,000 lines of Rust, no dependencies. Source and tests on GitHub.</p>
+      <a href="https://github.com/aveeks-dev/burrow">github.com/aveeks-dev/burrow</a>
+    </footer>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
