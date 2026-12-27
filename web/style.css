@@ -392,7 +392,7 @@ textarea {
   justify-content: center;
   align-content: center;
   gap: 6px;
-  padding: 22px clamp(16px, 4vw, 48px);
+  padding: 32px clamp(16px, 4vw, 48px) 22px;
   min-height: 92px;
 }
 
@@ -414,7 +414,7 @@ textarea {
   left: clamp(16px, 4vw, 48px);
   top: 8px;
   font-size: 12px;
-  color: rgba(246, 239, 230, 0.6);
+  color: #f6efe6;
 }
 
 .page {
@@ -779,3 +779,49 @@ textarea {
 #cut-results strong { display: block; margin-top: 6px; font-size: clamp(17px, 2vw, 24px); }
 .frames[hidden] { display: none; }
 .log-caption { color: #bdc7cd; }
+
+.page-link {
+  display: inline-block;
+  padding: 10px 0;
+  font-size: 14px;
+  font-weight: 650;
+  text-underline-offset: 3px;
+}
+.ground { --clay: #705540; }
+.trees button { min-height: 42px; overflow-wrap: anywhere; }
+.trees button small { opacity: 1; }
+.inspector:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 18px;
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--loam);
+  padding: 12px clamp(16px, 4vw, 48px);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.inspector strong { font: 700 15px var(--mono); color: var(--lamp); }
+.inspector button {
+  border: 1px solid #cfbca9;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  padding: 9px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+.inspector button:disabled { opacity: .65; cursor: default; }
+.ground-guide { margin: 12px clamp(16px, 4vw, 48px) 0; font-size: 14px; }
+.page { cursor: pointer; text-align: left; scroll-margin-top: 160px; }
+.page[aria-pressed=true], .page:hover { outline: 2px solid white; outline-offset: 1px; }
+.page:focus-visible { outline: 3px solid #8affed; outline-offset: 2px; }
+@media (pointer: coarse) {
+  .stratum.dense .page { width: 30px; height: 26px; }
+}
+@media (max-height: 440px) {
+  .inspector:not([hidden]) { position: static; }
+}

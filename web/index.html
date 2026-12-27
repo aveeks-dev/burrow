@@ -30,7 +30,7 @@
         <div class="intro">
           <h1>See what SQL reads.</h1>
           <p>
-            Run a Rust database in your browser. Query 29,300 library records and watch each 4&nbsp;KB page light up.
+            Run a Rust database in your browser. Query 29,300 library records and inspect the 4&nbsp;KB pages it reads.
             <a href="#index-experiment">Compare an index with a full scan.</a>
           </p>
         </div>
@@ -54,15 +54,24 @@
           <div class="counters" id="counters"></div>
           <div class="result" id="result"></div>
           <pre class="plan" id="plan" aria-label="Query plan"></pre>
+          <a href="#pages" class="page-link">Inspect the tree pages ↓</a>
         </div>
       </section>
 
-      <section class="ground" aria-label="B+tree pages">
+      <section class="ground" id="pages" tabindex="-1" aria-label="B+tree pages">
         <div class="ground-head">
           <div class="trees" id="trees" role="group" aria-label="Show the pages of a table or index"></div>
           <p class="legend" id="legend"></p>
         </div>
-        <div class="strata" id="strata"></div>
+        <div class="inspector" id="inspector" hidden>
+          <div role="status">
+            <strong id="page-path"></strong>
+            <div id="page-info"></div>
+          </div>
+          <button type="button" id="next-read">Next lit page →</button>
+        </div>
+        <p class="ground-guide" id="page-guide">Select a page to inspect it. Left and right move between pages. Up visits the parent, down visits the first child.</p>
+        <div class="strata" id="strata" role="group" aria-label="Tree pages" aria-describedby="page-guide"></div>
       </section>
 
       <section class="index-experiment" id="index-experiment" aria-labelledby="compare-title">

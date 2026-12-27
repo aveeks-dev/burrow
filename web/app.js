@@ -1,3 +1,4 @@
+import { pageMap } from "./page-map.js";
 import { runRecovery } from "./recovery.js";
 import { queryHistory } from "./history.js";
 import { loadBurrow } from "./burrow.js";
@@ -168,6 +169,29 @@ function treeHits() {
   return m;
 }
 
+let map;
+let selected;
+
+function inspectPage(page, focus = false) {
+  if (!page) return;
+  const old = $("strata").querySelector('[aria-pressed="true"]');
+  if (old) {
+    old.tabIndex = -1;
+    old.setAttribute("aria-pressed", "false");
+  }
+  selected = page;
+  const target = $("strata").querySelector(`[data-pg="${page.pgno}"]`);
+  target.tabIndex = 0;
+  target.setAttribute("aria-pressed", "true");
+  const kind = page.leaf ? "leaf" : "branch";
+  const read = map.read.includes(page);
+  $("page-path").textContent = `Page ${map.path(page).join(" → ")} · ${kind} · ${read ? "read" : "unread"}`;
+  $("page-info").textContent = map.describe(page);
+  $("next-read").disabled = !map.read.length;
+  $("next-read").textContent = map.read.length === 1 ? "Show lit page" : "Next lit page →";
+  if (focus) target.focus();
+}
+
 function renderGround() {
   const hits = treeHits();
   $("trees").innerHTML = schema.trees
@@ -178,7 +202,10 @@ function renderGround() {
     .join("");
   const tree = schema.trees.find((t) => t.name === activeTree);
   const strata = $("strata");
-  if (!tree) {
+  map = tree && pageMap(tree, new Set(lastPages));
+  $("inspector").hidden = $("page-guide").hidden = !map?.initial;
+  if (!map?.initial) {
+    $("legend").textContent = "";
     strata.innerHTML = "";
     return;
   }
@@ -187,8 +214,8 @@ function renderGround() {
   for (const p of tree.pages) (levels[p.depth] ??= []).push(p);
   const lit = tree.pages.filter((p) => touched.has(p.pgno)).length;
   $("legend").innerHTML = lit
-    ? `The last statement read <b>${fmt(lit)}</b> of this tree’s ${fmt(tree.pages.length)} pages.`
-    : `The last statement read none of this tree’s ${fmt(tree.pages.length)} pages.`;
+    ? `The last run read <b>${fmt(lit)}</b> of this tree’s ${fmt(tree.pages.length)} pages.`
+    : `The last run read none of this tree’s ${fmt(tree.pages.length)} pages.`;
 
   strata.innerHTML = levels
     .map((pages, depth) => {
@@ -198,13 +225,14 @@ function renderGround() {
         .map((p) => {
           const pct = Math.min(100, Math.round((p.used / 4096) * 100));
           const keys = p.cells ? `${p.first} … ${p.last}` : "empty";
-          const title = `page ${p.pgno} · ${p.leaf ? "leaf" : "interior"} · ${p.cells} ${p.leaf ? "rows" : "keys"} · ${pct}% full · ${keys}`;
-          return `<div class="page ${touched.has(p.pgno) ? "lit" : ""}" data-pg="${p.pgno}" title="${esc(title)}"><span class="pg">page ${p.pgno}</span><span class="keys">${esc(keys)}</span><span class="fill"><i style="width:${pct}%"></i></span></div>`;
+          const title = `Page ${p.pgno} · ${p.leaf ? "leaf" : "branch"} · ${map.describe(p)}`;
+          return `<button type="button" tabindex="-1" aria-pressed="false" aria-label="${esc(title)}" class="page ${touched.has(p.pgno) ? "lit" : ""}" data-pg="${p.pgno}" title="${esc(title)}"><span class="pg">page ${p.pgno}</span><span class="keys">${esc(keys)}</span><span class="fill"><i style="width:${pct}%"></i></span></button>`;
         })
         .join("");
       return `<div class="stratum ${dense ? "dense" : ""}"><span class="depth">${label}</span>${chambers}</div>`;
     })
     .join("");
+  inspectPage(map.initial);
   drawTunnels(tree, touched);
 }
 
@@ -454,14 +482,35 @@ async function main() {
     if (!b) return;
     activeTree = b.dataset.tree;
     renderGround();
+    $("trees").querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
   });
+  $("strata").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-pg]");
+    if (button) inspectPage(map.pages.find((p) => p.pgno === Number(button.dataset.pg)));
+  });
+  $("strata").addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    inspectPage(map.move(selected, event.key), true);
+  });
+  $("next-read").onclick = () => {
+    inspectPage(map.move(selected, "nextRead"));
+    const tile = $("strata").querySelector('[aria-pressed="true"]');
+    const box = tile.getBoundingClientRect();
+    if (box.top < $("inspector").getBoundingClientRect().bottom || box.bottom > innerHeight) {
+      tile.scrollIntoView({ block: "center" });
+    }
+  };
   $("run-cuts").onclick = compareCuts;
   $("disk-seed").onchange = clearTrials;
   results.forEach((button, i) => button.onclick = () => inspectCut(i));
   let resizeTimer;
   addEventListener("resize", () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => schema && renderGround(), 120);
+    resizeTimer = setTimeout(() => {
+      const tree = schema?.trees.find((t) => t.name === activeTree);
+      if (tree) drawTunnels(tree, new Set(lastPages));
+    }, 120);
   });
 
   wasmBytes = await (await fetch("burrow.wasm")).arrayBuffer();
