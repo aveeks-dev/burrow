@@ -871,3 +871,22 @@ textarea {
   #statement { font-size: 16px; }
   #row-window button { min-height: 44px; }
 }
+.share-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: -8px 0 16px;
+  font-size: 14px;
+}
+#share-range {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid #627169;
+  border-radius: 8px;
+  padding: 10px 14px;
+  cursor: pointer;
+  font: inherit;
+}
+#share-range:hover { background: var(--sky-deep); }
+#report-url { min-width: 0; width: 100%; padding: 8px; font-size: 16px; }

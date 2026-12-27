@@ -4,7 +4,7 @@ import { runRecovery } from "./recovery.js";
 import { queryHistory } from "./history.js";
 import { loadBurrow } from "./burrow.js";
 import { seedSql } from "./library.js";
-import { createIndexExperiment, compareAccess } from "./index-experiment.js";
+import { linkedRange, reportURL } from "./index-experiment.js";
 
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => n.toLocaleString("en-US");
@@ -407,7 +407,13 @@ function displayReport(report) {
   const delta = report.index.pages - report.scan.pages;
   const verdict = delta === 0 ? "Both plans touch the same number of pages." :
     "The index touches " + fmt(Math.abs(delta)) + (delta > 0 ? " more" : " fewer") + (Math.abs(delta) === 1 ? " page." : " pages.");
-  $("compare-status").textContent = verdict + " Both plans agree on the count and date range of " + fmt(report.loans) + " loans.";
+  const range = report.first === report.last ? "Member " + report.first : `Members ${report.first}–${report.last}`;
+  const [, earliest, latest] = report.scan.rows[0];
+  $("compare-status").textContent = range + " · " + verdict;
+  $("agreement").textContent = `Both plans found ${fmt(report.loans)} loans from day ${earliest} to day ${latest}.`;
+  $("report-url").value = reportURL(location.href, report);
+  $("report-url").hidden = true;
+  $("share-result").textContent = "";
   for (const b of $("sweep").querySelectorAll("button")) {
     b.setAttribute("aria-pressed", String(b.dataset.sql === report.sql));
   }
@@ -464,6 +470,7 @@ function runIndexExperiment(event) {
     lock(false);
   }
   lock(true);
+  $("compare-results").hidden = true;
   status.textContent = "Running both query plans…";
   try {
     const bytes = comparisonWorker ? undefined : wasmBytes;
@@ -481,6 +488,19 @@ function runIndexExperiment(event) {
   }
 }
 async function main() {
+  $("share-range").onclick = async () => {
+    const field = $("report-url");
+    const url = field.value;
+    try {
+      await navigator.clipboard.writeText(url);
+      if (field.value === url) $("share-result").textContent = "Link copied";
+    } catch {
+      if (field.value !== url) return;
+      $("share-result").textContent = "Select and copy this link";
+      field.hidden = false;
+      field.select();
+    }
+  };
   $("index-form").oninput = () => $("first-member").setCustomValidity("");
   $("index-form").addEventListener("submit", runIndexExperiment);
   const examples = $("examples");
@@ -553,12 +573,19 @@ async function main() {
 
   wasmBytes = await (await fetch("burrow.wasm")).arrayBuffer();
   $("compare-index").disabled = $("run-cuts").disabled = false;
+  const range = linkedRange(new URL(location.href));
+  if (range) {
+    $("first-member").value = range.first;
+    $("last-member").value = range.last;
+    $("index-form").requestSubmit();
+  }
   const loadMs = await boot();
   if (loadMs === null) return;
   setReady(true);
   $("sql").value = EXAMPLES[0][1];
   updateSelection();
   run();
+  if (range && location.hash === "#index-experiment") $("index-experiment").scrollIntoView({behavior:"instant"});
   setStatus(`Ready in ${fmt(Math.round(loadMs))} ms. Try an example or edit the SQL.`);
 }
 

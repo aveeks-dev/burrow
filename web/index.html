@@ -95,6 +95,12 @@
         </form>
         <p id="compare-status" role="status"></p>
         <div id="compare-results" hidden>
+          <div class="share-row">
+            <span id="agreement"></span>
+            <button type="button" id="share-range">Copy comparison link</button>
+            <span role="status" id="share-result"></span>
+            <input readonly hidden aria-label="Comparison link" id="report-url">
+          </div>
           <div class="sweep-panel">
             <h3>Pages read by member range</h3>
             <p>Gold bars show the index. The dashed line shows a full scan. Each range starts at member 1 and ends at the number below.</p>
