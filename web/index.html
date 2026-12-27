@@ -92,21 +92,23 @@
       <section class="bedrock" id="plug">
         <div class="bed-text">
           <h2>Pull the plug</h2>
-          <p>
-            A commit is only safe once its pages are in the log and the log is fsynced. Here the disk is
-            simulated, so you can cut the power at the worst moment: after the log write is issued but
-            before the fsync returns. Unsynced writes are then lost, kept, or torn halfway through a
-            sector, like on a real disk. Burrow reopens and replays only what its checksums vouch for.
-          </p>
-          <div class="plug-buttons">
-            <button type="button" disabled class="plug" data-phase="0">Cut power during COMMIT</button>
-            <button type="button" disabled class="plug ghost" data-phase="1">Cut power after COMMIT returns</button>
-          </div>
-          <p class="fine">Each run inserts 400 loans in one transaction, then crashes.</p>
+          <p>Two identical databases start with 400 loans. Both try to add 400 more. Cut power while one is saving the log and just after the other confirms the commit.</p>
+          <label for="disk-seed">Unsynced writes on the simulated disk</label>
+          <select id="disk-seed">
+            <option value="1">Lost · seed 1</option>
+            <option value="2" selected>Partly written · seed 2</option>
+            <option value="3">Fully written · seed 3</option>
+          </select>
+          <button type="button" disabled class="plug" id="run-cuts">Run both power cuts</button>
+          <p class="fine">Each run starts fresh. Your SQL console stays untouched.</p>
         </div>
         <div class="log">
-          <div class="frames" id="frames" aria-hidden="true"></div>
-          <p class="log-caption" id="log-caption"></p>
+          <div id="cut-results" role="group" aria-label="Inspect a recovery">
+            <button type="button" disabled aria-pressed="false"><span>During commit</span><strong>—</strong></button>
+            <button type="button" disabled aria-pressed="false"><span>After commit</span><strong>—</strong></button>
+          </div>
+          <div class="frames" id="frames" aria-hidden="true" hidden></div>
+          <p class="log-caption" id="log-caption">Select a disk pattern and run both trials. Then choose either result to inspect its log.</p>
           <div class="verdict" id="verdict" role="status" aria-live="polite"></div>
         </div>
       </section>

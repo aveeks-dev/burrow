@@ -1,10 +1,10 @@
+import { runRecovery } from "./recovery.js";
 import { queryHistory } from "./history.js";
 import { loadBurrow } from "./burrow.js";
-import { rng, seedSql } from "./library.js";
+import { seedSql } from "./library.js";
 import { createIndexExperiment, compareAccess } from "./index-experiment.js";
 
 const $ = (id) => document.getElementById(id);
-const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const fmt = (n) => n.toLocaleString("en-US");
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
@@ -33,7 +33,6 @@ let db;
 let schema;
 let activeTree = "books";
 let lastPages = [];
-let plugSeed = Date.now() >>> 0;
 
 function setStatus(text, isError = false) {
   $("status").textContent = text;
@@ -111,7 +110,7 @@ function refreshHistory() {
 }
 
 function setReady(ready) {
-  for (const el of document.querySelectorAll("#examples button, #run, #sql, #history, .plug")) {
+  for (const el of document.querySelectorAll("#examples button, #run, #sql, #history")) {
     el.disabled = !ready;
   }
 }
@@ -243,88 +242,67 @@ function drawTunnels(tree, touched) {
 // ---------------------------------------------------------------------------
 // Pull the plug
 
-function logCaption() {
-  const n = db.schema().walFrames;
-  $("log-caption").textContent = `The log right now: ${fmt(n)} ${n === 1 ? "frame" : "frames"} since the last checkpoint. Each frame is one 4 KB page plus a 16-byte header with its checksum.`;
-}
+const results = [...document.querySelectorAll("#cut-results button")];
+let trials = [];
 
-function drawIdleLog() {
-  const n = Math.min(db.schema().walFrames, 96);
-  $("frames").innerHTML = Array.from({ length: n }, () => '<div class="frame"></div>').join("");
-  logCaption();
-}
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, reduceMotion ? 0 : ms));
-const countLoans = () => db.exec("SELECT count(*) FROM loans").results[0].rows[0][0];
-
-async function plug(phase) {
-  const buttons = document.querySelectorAll(".plug");
-  buttons.forEach((b) => (b.disabled = true));
+function inspectCut(index) {
+  const trial = trials[index];
+  results.forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
+  const { earlier, commitFrames, recovered, outcome, after, before, acked, seed } = trial;
   const frames = $("frames");
-  const verdict = $("verdict");
-  verdict.innerHTML = "";
-  const before = countLoans();
-  const earlier = db.schema().walFrames;
-  const r = rng(plugSeed++);
-  const rows = [];
-  for (let i = 0; i < 400; i++) {
-    rows.push(`(${1 + Math.floor(r() * 4000)}, 'member ${String(1 + Math.floor(r() * 900)).padStart(4, "0")}', ${1 + Math.floor(r() * 730)})`);
-  }
-  const res = db.plug(`INSERT INTO loans (book_id, member, day) VALUES ${rows.join(",")}`, phase, plugSeed * 2654435761);
-  if (!res.ok) {
-    verdict.innerHTML = `<h3>The plug stayed in</h3><p>${esc(res.error)}</p>`;
-    buttons.forEach((b) => (b.disabled = false));
-    return;
-  }
-  const after = countLoans();
-  const n = res.commitFrames;
-  const shownEarlier = Math.min(earlier, 96);
+  frames.hidden = false;
+  const kept = recovered.discarded;
+  const frame = (cls) => `<div class="frame ${cls}"></div>`;
   frames.innerHTML =
-    Array.from({ length: shownEarlier }, () => '<div class="frame"></div>').join("") +
-    Array.from({ length: n }, () => '<div class="frame new" hidden></div>').join("");
-  const fresh = [...frames.querySelectorAll(".frame.new")];
-  for (let i = 0; i < fresh.length; i++) {
-    fresh[i].hidden = false;
-    if (i % 2 === 0) await sleep(16);
-  }
-  await sleep(250);
-  frames.classList.add("dark");
-  await sleep(450);
-  frames.classList.remove("dark");
+    frame("").repeat(earlier) +
+    Array.from({length:commitFrames}, (_, i) =>
+      frame(outcome === "complete" ? "ok" : outcome === "lost" ? "lost" : i < kept ? "new" : "torn")
+    ).join("");
+  $("log-caption").textContent = `Seed ${seed} · ${earlier} earlier log frames in gray · ${commitFrames} new frames`;
+  const heading = acked ? "All 400 new loans survived." :
+    outcome === "complete" ? "Saved before confirmation." :
+    outcome === "lost" ? "The write never reached disk." : "Recovery rejected a partial write.";
+  const detail = acked
+    ? "COMMIT returned after fsync made the log durable. Recovery replayed the committed changes, shown in yellow."
+    : outcome === "complete"
+      ? "The disk kept the full write, including its commit record. The yellow frames were replayed even though the caller never received confirmation."
+      : outcome === "lost"
+        ? "The dashed frames vanished before the log was synced. Recovery found only the earlier commit."
+        : `Only ${kept} of ${commitFrames} new frames passed validation. The striped suffix failed the checksum chain. Without a valid commit record, recovery ignored the entire batch.`;
+  $("verdict").innerHTML = `<h3>${heading}</h3><p>${detail}</p>
+    <p>${before} loans before · ${after} after restart. All stored rows matched the expected values. Tree and index checks passed.</p>`;
+}
 
-  const survived = after - before === 400;
-  const kept = res.recovered.discarded;
-  fresh.forEach((f, i) => {
-    f.classList.remove("new");
-    if (survived) f.classList.add("ok");
-    else if (res.recovered.tornBytes > 0 || kept > 0) f.classList.add(i < kept ? "new" : "torn");
-    else f.classList.add("lost");
-  });
-
-  const earlierNote = earlier > shownEarlier ? ` (${fmt(earlier - shownEarlier)} older frames not drawn)` : "";
-  let title;
-  let body;
-  if (phase === 1) {
-    title = "All 400 loans survived.";
-    body = `COMMIT had already returned, which means the log was fsynced. The main database file never saw these pages, but on restart recovery replayed ${fmt(res.recovered.frames)} committed pages from the log.`;
-  } else if (survived) {
-    title = "The disk kept the whole log write.";
-    body = `Power went out before the fsync finished, but all ${n} frames happened to reach the disk with a valid commit record, so recovery replayed them. That is allowed: COMMIT never returned, so either all 400 loans or none of them is a correct outcome.`;
-  } else if (res.recovered.tornBytes > 0 || kept > 0) {
-    title = "The log write was torn. The transaction is gone, cleanly.";
-    body = `${kept ? `${kept} of ${n} frames reached the disk intact, but frame ${kept + 1} did not, so the checksum chain breaks there and the commit record at the end can't be trusted.` : "The first frame of the transaction was already damaged, so the checksum chain breaks right where the transaction starts."} Recovery ignored everything after the last good commit (${fmt(res.recovered.tornBytes)} bytes), so the database is exactly as it was before BEGIN.`;
-  } else {
-    title = "The log write never reached the disk.";
-    body = "Nothing of the transaction was on disk, so recovery had nothing to replay. The database is exactly as it was before BEGIN.";
+function clearTrials() {
+  trials = [];
+  for (const button of results) {
+    button.disabled = true;
+    button.setAttribute("aria-pressed", "false");
+    button.querySelector("strong").textContent = "—";
   }
-  const integrity = res.intact ? "Integrity check after recovery: every tree and index is consistent." : "Integrity check failed.";
-  verdict.innerHTML = `<h3>${esc(title)}</h3><p>${esc(body)}</p><p>Loans before: ${fmt(before)}. After restart: ${fmt(after)}. ${integrity}</p>
-    <div class="key"><span><i style="background:#59626a"></i>earlier log frames${esc(earlierNote)}</span><span><i style="background:var(--lamp)"></i>replayed</span><span><i style="background:var(--lamp-dim)"></i>intact, not committed</span><span><i style="background:repeating-linear-gradient(135deg,var(--bad) 0 3px,transparent 3px 6px)"></i>torn</span><span><i style="border:1px dashed #7b868d"></i>lost</span></div>`;
-  buttons.forEach((b) => (b.disabled = false));
-  logCaption();
-  lastPages = [];
-  schema = db.schema();
-  renderGround();
+  $("frames").hidden = true;
+  $("verdict").textContent = "";
+  $("log-caption").textContent = "Run both cuts to compare this disk pattern.";
+}
+
+async function compareCuts() {
+  clearTrials();
+  $("run-cuts").disabled = $("disk-seed").disabled = true;
+  const seed = Number($("disk-seed").value);
+  $("log-caption").textContent = "Reopening both databases and checking every row…";
+  try {
+    trials = await Promise.all([0, 1].map(phase => runRecovery(wasmBytes, phase, seed)));
+    results.forEach((button, i) => {
+      button.disabled = false;
+      button.querySelector("strong").textContent = trials[i].after + " loans";
+    });
+    inspectCut(0);
+  } catch (error) {
+    $("log-caption").textContent = "The comparison could not finish.";
+    $("verdict").textContent = error.message;
+  } finally {
+    $("run-cuts").disabled = $("disk-seed").disabled = false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -477,7 +455,9 @@ async function main() {
     activeTree = b.dataset.tree;
     renderGround();
   });
-  document.querySelectorAll(".plug").forEach((b) => b.addEventListener("click", () => plug(Number(b.dataset.phase))));
+  $("run-cuts").onclick = compareCuts;
+  $("disk-seed").onchange = clearTrials;
+  results.forEach((button, i) => button.onclick = () => inspectCut(i));
   let resizeTimer;
   addEventListener("resize", () => {
     clearTimeout(resizeTimer);
@@ -485,14 +465,13 @@ async function main() {
   });
 
   wasmBytes = await (await fetch("burrow.wasm")).arrayBuffer();
-  $("compare-index").disabled = false;
+  $("compare-index").disabled = $("run-cuts").disabled = false;
   const loadMs = await boot();
   if (loadMs === null) return;
   setReady(true);
   $("sql").value = EXAMPLES[0][1];
   updateSelection();
   run();
-  drawIdleLog();
   setStatus(`Ready in ${fmt(Math.round(loadMs))} ms. Try an example or edit the SQL.`);
 }
 
