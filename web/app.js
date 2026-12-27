@@ -393,9 +393,34 @@ function showCutLink(view) {
   $("cut-share").hidden = false;
 }
 
+function inspectLoan() {
+  const trace = trials[0]?.trace;
+  if (!trace?.length) return;
+  const slider = $("loan-id");
+  const row = trace[slider.valueAsNumber - Number(slider.min)];
+  $("loan-number").textContent = "#" + row.id;
+  $("loan-fields").textContent = row.member + " · day " + row.day;
+  slider.setAttribute("aria-valuetext", "Loan " + row.id + " of the batch from 401 to 800");
+  for (const key of ["recovered", "fresh", "stable"]) {
+    $("loan-" + key).textContent = row[key].join(" and ") || "Absent";
+  }
+  $("loan-match").textContent = row.fresh.length === 2
+    ? "IDs " + row.fresh.join(" and ") + " record the same loan twice. Reusing ID " + row.id + " kept one copy."
+    : "Loan " + row.id + " was missing after restart. Both retries restored one copy, under different IDs.";
+}
+
 function inspectRetry(strategy) {
   showCutLink(strategy);
   const { retries } = trials[0];
+  const jump = $("jump-retry");
+  jump.hidden = false;
+  jump.querySelector("strong").textContent = retries.fresh.duplicates
+    ? fmt(retries.fresh.duplicates) + " duplicates with new IDs"
+    : "Both retries restored the missing loans";
+  jump.querySelector("span").textContent = retries.fresh.duplicates
+    ? fmt(retries.fresh.count) + " vs " + fmt(retries.stable.count) + " · Compare retries ↓"
+    : fmt(retries.stable.count) + " each · Compare retries ↓";
+  inspectLoan();
   for (const key of ["fresh", "stable"]) {
     const button = $(key);
     button.setAttribute("aria-pressed", String(key === strategy));
@@ -413,7 +438,7 @@ function inspectCut(index, strategy = "fresh") {
   const trial = trials[index];
   results.forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
   const { earlier, commitFrames, recovered, outcome, after, before, acked, seed } = trial;
-  $("retry").hidden = acked;
+  $("jump-retry").hidden = $("retry").hidden = acked;
   if (acked) showCutLink("after");
   else inspectRetry(strategy);
   const frames = $("frames");
@@ -444,7 +469,7 @@ function clearTrials() {
   trials = [];
   $("cut-share").hidden = true;
   $("cut-url").value = "";
-  $("retry").hidden = true;
+  $("jump-retry").hidden = $("retry").hidden = true;
   for (const button of results) {
     button.disabled = true;
     button.setAttribute("aria-pressed", "false");
@@ -680,6 +705,11 @@ async function main() {
     }
   };
   $("run-cuts").onclick = () => compareCuts();
+  $("jump-retry").onclick = () => {
+    $("retry-title").focus({ preventScroll: true });
+    $("retry").scrollIntoView({ block: "start" });
+  };
+  $("loan-id").oninput = inspectLoan;
   $("fresh").onclick = () => inspectRetry("fresh");
   $("stable").onclick = () => inspectRetry("stable");
   $("disk-seed").onchange = clearTrials;
@@ -716,7 +746,7 @@ async function main() {
   updateSelection();
   if (!(await run())) return;
   if (range && location.hash === "#index-experiment") $("index-experiment").scrollIntoView({behavior:"instant"});
-  if (cut && location.href === initial.href) $("plug").scrollIntoView({behavior:"instant"});
+  if (cut && location.href === initial.href && !$("plug").contains(document.activeElement)) $("plug").scrollIntoView({behavior:"instant"});
   setStatus(`Library built in ${fmt(Math.round(loadMs))} ms. Try an example or edit the SQL.`);
 }
 

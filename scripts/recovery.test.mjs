@@ -54,3 +54,21 @@ test("recovery links preserve only a fixed disk pattern and result selection", (
   assert.equal(linkedCut(new URL("?cut=1-after#pages", base)), null);
   assert.throws(() => cutURL(base, 1, "other"));
 });
+
+test("every loan in the retried batch can be traced across three real snapshots", async () => {
+  for (const seed of [1, 2, 3]) {
+    const { trace, retries } = await runRecovery(bytes, 0, seed);
+    assert.equal(trace.length, 400);
+    for (const [offset, row] of trace.entries()) {
+      const id = 401 + offset;
+      assert.equal(row.id, id);
+      assert.equal(row.member, "member " + ((id - 1) % 83));
+      assert.equal(row.day, ((id - 1) * 17) % 365 + 1);
+      assert.deepEqual(row.recovered, seed === 3 ? [id] : []);
+      assert.deepEqual(row.fresh, [...row.recovered, id + 400]);
+      assert.deepEqual(row.stable, [id]);
+    }
+    assert.equal(trace.filter(row => row.fresh.length > 1).length, retries.fresh.duplicates);
+    assert.deepEqual((await runRecovery(bytes, 1, seed)).trace, []);
+  }
+});

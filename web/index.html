@@ -133,6 +133,9 @@
         <div class="bed-text">
           <h2>Pull the plug</h2>
           <p>Two identical databases start with 400 loans. Both try to add 400 more. Cut power while one is saving the log and just after the other confirms the commit.</p>
+          <button type="button" id="jump-retry" hidden aria-controls="retry">
+            <strong></strong><span></span>
+          </button>
           <label for="disk-seed">Unsynced writes on the simulated disk</label>
           <select id="disk-seed">
             <option value="1">Lost · seed 1</option>
@@ -152,13 +155,27 @@
           <div class="verdict" id="verdict" role="status" aria-live="polite"></div>
         </div>
         <div id="retry" hidden>
-          <h3>What if the client retries?</h3>
+          <h3 id="retry-title" tabindex="-1">What if the client retries?</h3>
           <p>No confirmation came back. Send the same 400 loans again with two different ID strategies. Each test rolls back to the same recovered data.</p>
           <div class="retry-options" role="group" aria-label="Inspect retry results">
             <button type="button" id="fresh" aria-pressed="false">New IDs · 801–1200<strong></strong></button>
             <button type="button" id="stable" aria-pressed="false">Original IDs · 401–800<strong></strong></button>
           </div>
           <p role="status" id="retry-detail"></p>
+          <div id="loan-inspector">
+            <label for="loan-id">Follow loan <strong id="loan-number"></strong></label>
+            <input type="range" id="loan-id" min="401" max="800" value="401" step="1">
+            <table>
+              <caption id="loan-fields"></caption>
+              <thead><tr><th scope="col">Snapshot</th><th scope="col">Stored IDs</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">After restart</th><td id="loan-recovered"></td></tr>
+                <tr><th scope="row">New IDs</th><td id="loan-fresh"></td></tr>
+                <tr><th scope="row">Original IDs</th><td id="loan-stable"></td></tr>
+              </tbody>
+            </table>
+            <p id="loan-match" role="status"></p>
+          </div>
         </div>
         <div class="share-row" id="cut-share" hidden>
           <button type="button" id="share-cut">Copy recovery link</button>

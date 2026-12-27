@@ -990,3 +990,37 @@ textarea {
   #transaction button { padding-inline: 8px; }
   #mode { font-size: 12px; }
 }
+
+#jump-retry {
+  display: block;
+  width: 100%;
+  max-width: 440px;
+  padding: 12px 14px;
+  margin-bottom: 20px;
+  border: 1px solid var(--lamp-dim);
+  border-radius: 8px;
+  background: #ffcf330a;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+#jump-retry[hidden] { display: none; }
+#jump-retry:hover { background: #ffcf3315; }
+#jump-retry strong { display: block; color: var(--lamp); }
+#jump-retry span { font-size: 14px; }
+#loan-inspector {
+  background: var(--rock-2);
+  border-radius: 10px;
+  padding: clamp(12px, 3vw, 20px);
+  max-width: 620px;
+}
+#loan-inspector label { font-size: 18px; font-weight: 700; }
+#loan-number, #loan-fresh { color: var(--lamp); }
+#loan-id { display: block; width: 100%; height: 42px; margin: 0; accent-color: var(--lamp); cursor: pointer; }
+#loan-inspector table { width: 100%; border-collapse: collapse; font-size: 14px; }
+#loan-fields { text-align: left; padding: 0 0 10px; font-family: var(--mono); }
+#loan-inspector :is(td, th) { padding: 7px 0; text-align: left; border-bottom: 1px solid #58636a; }
+#loan-inspector tbody th { font-weight: 450; }
+#loan-inspector td { font-variant-numeric: tabular-nums; font-weight: 700; }
+#loan-inspector #loan-match { margin: 12px 0 0; font-size: 14px; }

@@ -42,11 +42,24 @@ export async function runRecovery(bytes, phase, seed) {
   if (result.acked !== (phase === 1)) throw Error("Unexpected COMMIT acknowledgement.");
   const actual = read(db);
   const outcome = verifyRecovery(result, actual);
-  const retries = result.acked ? null : {
-    fresh: retry(db, actual, false),
-    stable: retry(db, actual, true),
-  };
-  return { ...result, retries, outcome, before: baseline.length, after: actual.length, earlier, seed };
+  const trial = { ...result, outcome, before: baseline.length, after: actual.length, earlier, seed };
+  if (result.acked) return { ...trial, retries: null, trace: [] };
+  const fresh = retry(db, actual, false);
+  const stable = retry(db, actual, true);
+  // Pair only this known immutable batch with its rekeyed copy. Equal
+  // member/day values alone are not a reliable identity for arbitrary loans.
+  const recovered = new Map(actual.map(row => [row[0], row]));
+  const trace = rows.slice(baseline.length).map(([id], i) => {
+    const replacement = rekeyed[i][0];
+    const [, member, day] = stable.records.get(id);
+    return {
+      id, member, day,
+      recovered: recovered.has(id) ? [id] : [],
+      fresh: [id, replacement].filter(key => fresh.records.has(key)),
+      stable: [id, replacement].filter(key => stable.records.has(key)),
+    };
+  });
+  return { ...trial, retries: { fresh: fresh.summary, stable: stable.summary }, trace };
 }
 
 // Reuse the exact recovered database for both experiments. An INSERT with
@@ -72,7 +85,10 @@ function retry(db, original, reuse) {
         conflict !== (reuse && original.length === rows.length)) {
       throw Error("The retried batch did not match the original loans.");
     }
-    return { count: actual.length, conflict, duplicates: actual.length - rows.length };
+    return {
+      summary: { count: actual.length, conflict, duplicates: actual.length - rows.length },
+      records: new Map(actual.map(row => [row[0], row])),
+    };
   } finally {
     execute(db, "ROLLBACK");
     if (JSON.stringify(read(db)) !== JSON.stringify(original)) {

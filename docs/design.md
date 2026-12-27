@@ -42,6 +42,8 @@ The [index experiment](../web/index-experiment.js) runs the same aggregate on tw
 
 When the client gets no acknowledgement, the demo runs two more transactions on the recovered database. Each retries the 400 loans, reads every row, rolls back and verifies the starting snapshot. Fresh IDs produce 1,200 loans if the original write survived. Reusing IDs hits a primary key conflict in that case. The demo only treats this as a successful earlier write after matching all stored values. This assumes stable loan IDs and an immutable batch. A key collision alone cannot establish what the first request wrote.
 
+The slider follows any one of the 400 inputs through restart and both retries. It pairs the original and replacement keys by their position in the submitted batch, then looks up those keys in each snapshot read from Burrow. Two loans with the same member and day could be separate requests, so those fields never determine identity.
+
 ## Testing
 
 - **Against SQLite.** `fuzz/differential.mjs` generates random schemas, data, writes and queries,
