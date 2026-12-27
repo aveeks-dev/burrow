@@ -78,3 +78,34 @@ test("the plot reuses only a requested range that matches a sampled prefix", () 
   assert.equal(sweep(experiment, measured)[3], measured);
   assert.deepEqual(sweep(experiment, compareAccess(experiment, 2, 25))[3], measured);
 });
+
+test("the one-page loss at 50 members comes from index and table navigation costs", () => {
+  const report = compareAccess(experiment, 1, 50);
+  const { scan, index } = report;
+  for (const run of [scan, index]) {
+    const { data, branches, index: lookup, leaves } = run.footprint;
+    assert.equal(data + branches + lookup, run.pages);
+    assert.equal(leaves.filter(leaf => leaf.read).length, data);
+    assert.equal(leaves.at(-1).last, 25000);
+    let next = 1;
+    for (const leaf of leaves) {
+      assert.equal(leaf.first, next);
+      next = leaf.last + 1;
+    }
+  }
+  assert.equal(scan.footprint.data - index.footprint.data, 18);
+  assert.equal(index.footprint.branches - scan.footprint.branches, 2);
+  assert.equal(index.footprint.index, 17);
+  assert.equal(index.pages - scan.pages, 1);
+});
+
+test("every marked leaf corresponds to a physical page in the engine trace", () => {
+  const tree = experiment.index.schema().trees.find(t => t.name === "loans");
+  const leaves = tree.pages.filter(p => p.leaf);
+  for (const [first,last] of [[42,42],[1,49],[223,401],[1,900]]) {
+    const { index, sql } = compareAccess(experiment, first, last);
+    const trace = new Set(experiment.index.exec(sql).pages);
+    assert.deepEqual(index.footprint.leaves.filter(p => p.read).map(p => p.first),
+      leaves.filter(p => trace.has(p.pgno)).map(p => Number(p.first)).sort((a,b) => a-b));
+  }
+});

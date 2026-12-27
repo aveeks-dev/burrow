@@ -622,7 +622,55 @@ async function boot() {
 
 let comparisonWorker;
 
+function traceLeaves({ scan, index }) {
+  const { leaves, data, branches, index: lookup } = index.footprint;
+  const saved = scan.footprint.data - data;
+  const overhead = lookup + branches - scan.footprint.branches;
+  const word = n => n === 1 ? "page" : "pages";
+  $("leaf-summary").textContent = `Trace the reads · ${data} of ${leaves.length} table leaves visited`;
+  $("leaf-math").textContent = `The index skips ${saved} data ${word(saved)}. It reads ${lookup} index ${word(lookup)} and ${branches} table branches. ` +
+    `The scan reads ${scan.footprint.branches} branches. Finding the rows through the index costs ${overhead} extra ${word(overhead)}.`;
+  const picker = $("leaf-picker");
+  const map = $("leaf-map");
+  const squares = leaves.map(leaf => {
+    const square = document.createElement("i");
+    if (leaf.read) square.className = "read";
+    return square;
+  });
+  map.replaceChildren(...squares);
+  picker.max = leaves.length;
+  let selected;
+  function inspect(i) {
+    if (selected !== undefined) squares[selected].classList.remove("selected");
+    selected = i;
+    squares[i].classList.add("selected");
+    const { first, last, read } = leaves[i];
+    const detail = `Leaf ${i + 1} · loans ${fmt(first)}–${fmt(last)} · ${read ? "Read by both plans" : "Skipped by the index"}`;
+    picker.value = i + 1;
+    picker.setAttribute("aria-valuetext", detail);
+    $("leaf-detail").textContent = detail;
+  }
+  picker.oninput = () => inspect(picker.valueAsNumber - 1);
+  map.onclick = event => {
+    const i = squares.indexOf(event.target);
+    if (i >= 0) inspect(i);
+  };
+  for (const read of [true, false]) {
+    const button = $(read ? "leaf-read" : "leaf-skip");
+    button.disabled = !leaves.some(leaf => leaf.read === read);
+    button.onclick = () => {
+      for (let offset = 1; offset <= leaves.length; offset++) {
+        const i = (selected + offset) % leaves.length;
+        if (leaves[i].read === read) return inspect(i);
+      }
+    };
+  }
+  // Keep the same loan range selected when comparing adjacent samples.
+  inspect(picker.valueAsNumber - 1);
+}
+
 function displayReport(report) {
+  traceLeaves(report);
   const maxPages = Math.max(report.scan.pages, report.index.pages, 1);
   for (const [key, run] of Object.entries({ scan: report.scan, "index-plan": report.index })) {
     const summary = $("compare-" + key);
