@@ -43,6 +43,14 @@
             </select>
           </div>
           <textarea id="sql" disabled autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" rows="4"></textarea>
+          <div id="transaction" role="group" aria-label="Transaction controls">
+            <span id="mode" tabindex="-1">Autocommit</span>
+            <button type="button" disabled id="begin">Begin transaction</button>
+            <div class="decisions">
+              <button type="button" disabled hidden id="rollback">Roll back</button>
+              <button type="button" disabled hidden id="commit">Commit</button>
+            </div>
+          </div>
           <div class="run-row">
             <button id="run" disabled class="run" type="button">Run <kbd>Ctrl Enter</kbd></button>
             <p id="status" class="status" role="status" aria-live="polite">Loading the engine…</p>
@@ -50,6 +58,7 @@
         </div>
 
         <div class="answer">
+          <p id="changes" hidden></p>
           <p id="batch" hidden></p>
           <div class="counters" id="counters"></div>
           <label id="statement-label" hidden>Inspect statement

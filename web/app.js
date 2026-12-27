@@ -1,3 +1,4 @@
+import { changes } from "./changes.js";
 import { resultPages, cellText } from "./results.js";
 import { pageMap } from "./page-map.js";
 import { runRecovery, linkedCut, cutURL } from "./recovery.js";
@@ -43,7 +44,7 @@ function setStatus(text, isError = false) {
 }
 
 function clearOutputs() {
-  $("statement-label").hidden = $("row-window").hidden = $("batch").hidden = true;
+  $("changes").hidden = $("statement-label").hidden = $("row-window").hidden = $("batch").hidden = true;
   $("result-tools").hidden = true;
   $("filter-rows").oninput = $("record-mode").onclick = null;
   $("result").removeAttribute("tabindex");
@@ -133,7 +134,7 @@ function renderResult(res, ms) {
   const counters = $("counters");
   if (!res.ok) {
     $("result").innerHTML = `<p class="msg">${esc(res.error)}</p>`;
-    const txn = res.inTxn ? " A transaction is still open: run COMMIT or ROLLBACK." : " Check for earlier changes before retrying writes.";
+    const txn = res.inTxn ? " Transaction still open." : " Check for earlier changes before retrying writes.";
     setStatus(res.error + txn, true);
     return;
   }
@@ -160,8 +161,7 @@ function renderResult(res, ms) {
     .map(([n, label, cls]) => `<div class="counter ${cls ?? ""}"><b>${n}</b><span>${label}</span></div>`)
     .join("");
   const note = outs.length > 1 ? " Select a statement to review its output." : "";
-  const txn = res.inTxn ? " A transaction is still open: run COMMIT or ROLLBACK." : "";
-  setStatus(`Ran in ${ms.toFixed(1)} ms.${note}${txn}`);
+  setStatus(`Ran in ${ms.toFixed(1)} ms.${note}`);
 }
 
 const history = queryHistory();
@@ -187,14 +187,32 @@ function refreshHistory() {
 }
 
 function setReady(ready) {
-  for (const el of document.querySelectorAll("#examples button, #run, #sql, #history")) {
+  for (const el of document.querySelectorAll("#transaction button, #examples button, #run, #sql, #history")) {
     el.disabled = !ready;
   }
 }
 
-async function run() {
+function syncControls() {
+  $("mode").textContent = transactionOpen ? "Transaction open" : "Autocommit";
+  $("begin").hidden = transactionOpen;
+  $("rollback").hidden = $("commit").hidden = !transactionOpen;
+  const built = schema.trees.some(t => t.name === "loans_member" && t.kind === "index");
+  const index = $("examples").children[3];
+  index.disabled = built;
+  index.textContent = built ? "Index exists" : EXAMPLES[3][0];
+  // This example begins its own transaction.
+  $("examples").lastElementChild.disabled = transactionOpen;
+}
+
+const commands = {
+  begin: "Transaction started. Run SQL, then roll back to undo changes or commit to keep them in this tab.",
+  rollback: "Rolled back the transaction. Your editor is unchanged.",
+  commit: "Committed the transaction in this tab. Your editor is unchanged.",
+};
+
+async function run(command) {
   if ($("run").disabled) return;
-  const sql = $("sql").value;
+  const sql = command ? command.toUpperCase() + ";" : $("sql").value;
   const t = performance.now();
   let res;
   try {
@@ -208,6 +226,7 @@ async function run() {
       if (await boot() === null) return;
       renderGround();
       setReady(true);
+      syncControls();
     } catch {
       setStatus("Could not restart the engine. Reload this tab to try again.", true);
       return;
@@ -217,6 +236,7 @@ async function run() {
   }
   const ms = performance.now() - t;
   lastPages = res.pages ?? [];
+  const before = schema;
   schema = db.schema();
   // Show the tree the query spent the most time in.
   const counts = treeHits();
@@ -224,11 +244,17 @@ async function run() {
   if (best && best[1] > 0) activeTree = best[0];
   if (!schema.trees.some((t) => t.name === activeTree)) activeTree = schema.trees[0]?.name;
   transactionOpen = res.inTxn;
+  syncControls();
   renderResult(res, ms);
+  $("changes").textContent = changes(before, schema);
+  $("changes").hidden = !$("changes").textContent;
   const comparison = history.record(sql, res.ok ? new Set(lastPages).size : null);
-  if (draft === sql) draft = null;
+  if (!command && draft === sql) draft = null;
   refreshHistory();
-  if (res.ok && !res.inTxn && sql === EXAMPLES[3][1]) {
+  if (command && res.ok) {
+    setStatus(commands[command]);
+    $("mode").focus({ preventScroll: true });
+  } else if (res.ok && sql === EXAMPLES[3][1]) {
     setStatus("Index built. Run “Loans by one member” again to see the change.");
   } else if (comparison) {
     $("status").append(" " + comparison);
@@ -612,7 +638,10 @@ async function main() {
     pendingStatus("Loaded into the editor.");
     $("sql").focus();
   });
-  $("run").addEventListener("click", run);
+  for (const command of Object.keys(commands)) {
+    $(command).addEventListener("click", () => run(command));
+  }
+  $("run").addEventListener("click", () => run());
   $("sql").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();

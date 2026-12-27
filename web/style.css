@@ -956,3 +956,37 @@ textarea {
 .result dd { margin: 0; font-variation-settings: "MONO" 1; white-space: pre-wrap; }
 
 .result mark { color: var(--ink); background: #ffe799; }
+
+#transaction {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 13.5px;
+}
+#mode { margin-right: auto; font-weight: 680; }
+#transaction button {
+  font: inherit;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--ink-soft);
+  border-radius: 6px;
+  padding: 7px 12px;
+}
+#transaction button:hover { background: var(--sky-deep); }
+#examples button:disabled { cursor: default; }
+#changes {
+  margin: 0 0 12px;
+  padding-left: 10px;
+  border-left: 4px solid var(--lamp);
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 650;
+}
+.decisions:has(#commit[hidden]) { display: none; }
+#transaction button:enabled { cursor: pointer; }
+@media (max-width: 370px) {
+  #transaction button { padding-inline: 8px; }
+  #mode { font-size: 12px; }
+}
