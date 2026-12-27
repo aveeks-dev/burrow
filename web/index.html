@@ -55,6 +55,12 @@
           <label id="statement-label" hidden>Inspect statement
             <select id="statement"></select>
           </label>
+          <div id="result-tools" hidden>
+            <label id="filter-label" hidden>Filter preview
+              <input id="filter-rows" type="search" autocomplete="off" spellcheck="false" placeholder="Find a value" aria-controls="result">
+            </label>
+            <button type="button" id="record-mode" aria-pressed="false" aria-controls="result" hidden>One row at a time</button>
+          </div>
           <div id="row-window" hidden>
             <span id="range" role="status"></span>
             <div>
@@ -62,7 +68,7 @@
               <button id="next-rows" type="button">Next</button>
             </div>
           </div>
-          <div class="result" id="result"></div>
+          <div class="result" id="result" role="region" aria-label="SQL results"></div>
           <pre class="plan" id="plan" aria-label="Query plan"></pre>
           <a href="#pages" class="page-link">Inspect the tree pages ↓</a>
         </div>

@@ -26,7 +26,11 @@
 
 ## Browser experiments
 
-The [console](../web/results.js) keeps the most recent run’s outputs in memory. Try **Undo with ROLLBACK** on a fresh library. Statement 3 sees 18,274 loans inside the transaction and statement 5 sees 25,000 after rollback. Switching statements or browsing the first 500 rows never executes the SQL again. Counters cover the whole run, including work later rolled back. Each statement has its own output and plan. If execution fails, the engine returns an error and the transaction state. Earlier statements may already have changed the database.
+The [console](../web/results.js) keeps the most recent run’s outputs in memory. Try **Undo with ROLLBACK** on a fresh library. Statement 3 sees 18,274 loans inside the transaction and statement 5 sees 25,000 after rollback. Switching statements or browsing the first 500 rows never executes the SQL again.
+
+Choose **Browse the catalog** and filter the preview by a title or year. Matching cells are highlighted. Filtering looks for literal text inside each cell, ignoring case, and only considers rows already in the preview. Use a SQL `WHERE` clause to search the entire table. **One row at a time** stacks fields for narrow screens. Each statement keeps its own position, filter and layout until the next execution.
+
+Counters cover the whole run, including work later rolled back. Each statement has its own output and plan. If execution fails, the engine returns an error and the transaction state. Earlier statements may already have changed the database.
 
 The [index experiment](../web/index-experiment.js) runs the same aggregate on two copies of the 25,000 loans. The worker skips unrelated tables and indexes. A regression test compares all nine chart samples with the full library, including plans, rows examined and distinct page counts. After checking the results agree, the worker sends the requested comparison first, then computes the remaining chart samples. These counts describe the sample library. The 200,000-row benchmark below uses a separate data set.
 

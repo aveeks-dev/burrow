@@ -41,3 +41,28 @@ test("statement output controls use engine boundaries and keep query plans separ
   assert.equal(view.page(1, 50).summary, "Rows 51–51 of 51");
   assert.equal(view.page(2).summary, "No rows returned");
 });
+
+test("filtering and record navigation use only the returned preview, even after a write", () => {
+  const run = db.exec("BEGIN; DELETE FROM books WHERE id=1; SELECT id, title FROM books ORDER BY id; ROLLBACK;");
+  const view = resultPages(run.results);
+  const row = view.page(2, 55, {record:true});
+  assert.equal(row.rows[0][0],57);
+  assert.equal(row.previous,54);
+  assert.equal(row.next,56);
+  assert.equal(view.page(2, row.start).rows[0][0],52);
+  assert.equal(view.page(2, 499, {record:true}).next, null);
+  assert.equal(view.page(2, 0, {filter:"502"}).rows.length,0);
+  assert.match(view.page(2, 0, {filter:"502"}).summary, /No matches in preview · Preview limited to 500/);
+  assert.equal(view.page(2,0,{filter:"501"}).rows[0][0],501);
+  assert.equal(db.exec("SELECT count(*) FROM books;").results[0].rows[0][0],4000);
+});
+
+test("literal cell search preserves the exact integer, null and punctuation", () => {
+  const view = resultPages(db.exec("SELECT '<x>.*', NULL, 9223372036854775807;").results);
+  for (const filter of ["<X>", ".*", "null", " 9223372036854775807 "]) {
+    assert.equal(view.page(0, 0, {filter}).rows.length,1);
+  }
+  for (const filter of ["9223372036854775808", ".*null", "[x]"]) {
+    assert.equal(view.page(0, 0, {filter}).rows.length,0);
+  }
+});

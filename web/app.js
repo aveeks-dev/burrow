@@ -1,4 +1,4 @@
-import { resultPages } from "./results.js";
+import { resultPages, cellText } from "./results.js";
 import { pageMap } from "./page-map.js";
 import { runRecovery, linkedCut, cutURL } from "./recovery.js";
 import { queryHistory } from "./history.js";
@@ -19,6 +19,7 @@ const EXAMPLES = [
     "Three-table join",
     "SELECT a.name, count(*) AS loans\nFROM authors a\nJOIN books b ON b.author_id = a.id\nJOIN loans l ON l.book_id = b.id\nWHERE a.country = 'Chile'\nGROUP BY a.name\nORDER BY loans DESC\nLIMIT 5;",
   ],
+  ["Browse the catalog", "SELECT id, title, author_id, year, pages\nFROM books ORDER BY id;"],
   ["First page, no sort", "SELECT id, title FROM books\nORDER BY id\nLIMIT 8;"],
   [
     "Undo with ROLLBACK",
@@ -43,6 +44,9 @@ function setStatus(text, isError = false) {
 
 function clearOutputs() {
   $("statement-label").hidden = $("row-window").hidden = $("batch").hidden = true;
+  $("result-tools").hidden = true;
+  $("filter-rows").oninput = $("record-mode").onclick = null;
+  $("result").removeAttribute("tabindex");
   $("statement").replaceChildren();
   $("statement").onchange = $("previous-rows").onclick = $("next-rows").onclick = null;
   for (const id of ["result", "plan", "counters", "range"]) $(id).replaceChildren();
@@ -52,6 +56,11 @@ function browseOutputs(outs) {
   if (!outs.length) return;
   const { selected, labels, page } = resultPages(outs);
   const menu = $("statement");
+  const filter = $("filter-rows");
+  const toggle = $("record-mode");
+  // Keep the view for each statement independent, including when revisiting
+  // a SELECT that ran before a rollback. A new execution discards all views.
+  const views = outs.map(() => ({ filter: "", record: false, start: 0 }));
   if (outs.length > 1) {
     $("batch").hidden = $("statement-label").hidden = false;
     $("batch").textContent = `Run totals · ${fmt(outs.length)} statements`;
@@ -62,11 +71,33 @@ function browseOutputs(outs) {
     menu.onchange = () => show(menu.selectedIndex);
   }
   function show(index, offset) {
-    const { output, rows, summary, plan, previous, next } = page(index, offset);
+    const view = views[index];
+    const { output, rows, summary, plan, previous, next, start, matchesCell } = page(index, offset ?? view.start, view);
+    // Preserve the exact record while switching between it and its table page.
+    if (offset !== undefined || view.record) view.start = start;
+    function field(tag, value) {
+      const type = value === null ? "null" : typeof value === "string" ? "" : "num";
+      const text = value === "" ? '<span class="null">Empty string</span>' : esc(cellText(value));
+      return `<${tag} class="${type}">${matchesCell(value) ? "<mark>" + text + "</mark>" : text}</${tag}>`;
+    }
+    $("filter-label").hidden = output.rows.length < 2;
+    toggle.hidden = output.columns.length < 2 || !output.rows.length;
+    $("result-tools").hidden = $("filter-label").hidden && toggle.hidden;
+    toggle.setAttribute("aria-pressed", String(view.record));
+    if (filter.value !== view.filter) filter.value = view.filter;
+    filter.oninput = () => {
+      view.filter = filter.value;
+      show(index, 0);
+    };
+    toggle.onclick = () => {
+      view.record = !view.record;
+      show(index);
+    };
     const result = $("result");
     result.scrollTop = result.scrollLeft = 0;
     $("plan").textContent = plan;
-    $("row-window").hidden = !summary || (outs.length === 1 && output.total <= rows.length && output.total > 0);
+    $("row-window").hidden = !summary || (!view.record && !view.filter && outs.length === 1 &&
+      output.total <= rows.length && output.total > 0);
     $("range").textContent = summary;
     const prev = $("previous-rows"), more = $("next-rows");
     prev.parentElement.hidden = previous === null && next === null;
@@ -77,13 +108,18 @@ function browseOutputs(outs) {
     if (focused === prev && prev.disabled && !more.disabled) more.focus({ preventScroll: true });
     prev.onclick = () => show(index, previous);
     more.onclick = () => show(index, next);
-    if (output.columns.length) {
+    result.removeAttribute("tabindex");
+    if (output.columns.length && !rows.length) {
+      result.innerHTML = '<p class="msg">' + (view.filter.trim() ? "Clear the filter or try another value." : "No rows returned.") + '</p>';
+    } else if (output.columns.length && view.record) {
+      result.tabIndex = 0;
+      result.innerHTML = "<dl>" + output.columns.map((column, i) =>
+        `<dt>${esc(column)}</dt>${field("dd", rows[0][i])}`).join("") + "</dl>";
+    } else if (output.columns.length) {
+      result.tabIndex = 0;
       const head = output.columns.map(c => `<th scope="col">${esc(c)}</th>`).join("");
-      const body = rows.map(r => `<tr>${r.map(v => {
-        if (v === null) return '<td class="null">NULL</td>';
-        if (typeof v === "string") return `<td>${esc(v)}</td>`;
-        return `<td class="num">${esc(typeof v === "object" ? v.int : v)}</td>`;
-      }).join("")}</tr>`).join("");
+      const body = rows.map(row =>
+        `<tr>${row.map(value => field("td", value)).join("")}</tr>`).join("");
       result.innerHTML = `<table><caption class="sr-only">Statement ${index + 1} result</caption><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
     } else {
       result.innerHTML = `<p class="msg">${esc(output.message || "Done.")}</p>`;
