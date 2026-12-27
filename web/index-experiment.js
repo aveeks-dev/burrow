@@ -9,7 +9,7 @@ function execute(db, sql) {
 
 export async function createIndexExperiment(wasmBytes) {
   const [scan, index] = await Promise.all([loadBurrow(wasmBytes), loadBurrow(wasmBytes)]);
-  const fixture = ["BEGIN", ...seedSql(), "COMMIT"].join(";\n");
+  const fixture = ["BEGIN", ...seedSql({ loansOnly: true }), "COMMIT"].join(";\n");
   execute(scan, fixture);
   execute(index, fixture);
   execute(index, "CREATE INDEX loans_member ON loans(member);");
@@ -62,6 +62,8 @@ export function compareAccess(experiment, first, last) {
 
 // A fixed set of prefixes keeps the plot reproducible across browsers.
 // The crossover is sampled, not a universal threshold for using an index.
-export function sweep(experiment) {
-  return [1, 5, 10, 25, 50, 100, 250, 500, 900].map(last => compareAccess(experiment, 1, last));
+export function sweep(experiment, measured) {
+  return [1, 5, 10, 25, 50, 100, 250, 500, 900].map(last =>
+    measured?.first === 1 && measured.last === last ? measured : compareAccess(experiment, 1, last)
+  );
 }

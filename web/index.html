@@ -86,7 +86,7 @@
 
       <section class="index-experiment" id="index-experiment" aria-labelledby="compare-title">
         <h2 id="compare-title">When does an index read more pages?</h2>
-        <p>Count loans on two copies of the same library. Only one has an index on member IDs. Compare any range, then select a bar to inspect a wider search.</p>
+        <p>Search two copies of the same 25,000 loans. Only one has an index on member IDs. Compare any range, then select a bar to inspect a wider search.</p>
         <form id="index-form" class="index-form">
           <label>First member <input id="first-member" type="number" min="1" max="900" value="42" required></label>
           <label>Last member <input id="last-member" type="number" min="1" max="900" value="42" required></label>
@@ -104,7 +104,7 @@
             <h3>Pages read by member range</h3>
             <p>Gold bars show the index. The dashed line shows a full scan. Each range starts at member 1 and ends at the number below.</p>
             <div id="sweep" role="group" aria-label="Compare member ranges"></div>
-            <p id="crossing"></p>
+            <p id="crossing" role="status"></p>
           </div>
           <pre id="compare-query"></pre>
           <div class="compare-plans">

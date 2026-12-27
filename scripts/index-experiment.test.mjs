@@ -57,3 +57,24 @@ test("invalid or ambiguous links never start an experiment", async () => {
   }
   assert.equal(linkedRange(new URL("https://example.org/?members=1-25#plug")), null);
 });
+
+test("the smaller worker fixture reproduces every full-library plot measurement", async () => {
+  const { seedSql } = await import("../web/library.js");
+  const { loadBurrow } = await import("../web/burrow.js");
+  const bytes = await readFile(new URL("../web/burrow.wasm", import.meta.url));
+  const db = await loadBurrow(bytes);
+  assert.ok(db.exec(["BEGIN", ...seedSql(), "COMMIT"].join(";")).ok);
+  const samples = sweep(experiment);
+  for (const sample of samples) {
+    const { scan } = compareAccess({ scan: db, index: experiment.index }, 1, sample.last);
+    assert.deepEqual(scan, sample.scan);
+  }
+  assert.ok(db.exec("CREATE INDEX loans_member ON loans(member);").ok);
+  assert.deepEqual(sweep({ scan: experiment.scan, index: db }), samples);
+});
+
+test("the plot reuses only a requested range that matches a sampled prefix", () => {
+  const measured = compareAccess(experiment, 1, 25);
+  assert.equal(sweep(experiment, measured)[3], measured);
+  assert.deepEqual(sweep(experiment, compareAccess(experiment, 2, 25))[3], measured);
+});

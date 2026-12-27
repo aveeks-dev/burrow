@@ -17,28 +17,31 @@ const NOUN = ["River", "Orchard", "Lantern", "Harbor", "Map", "Garden", "Machine
 
 const q = (s) => `'${s.replace(/'/g, "''")}'`;
 
-export function seedSql() {
+export function seedSql({ loansOnly = false } = {}) {
   const r = rng(2026);
   const pick = (xs) => xs[Math.floor(r() * xs.length)];
-  const out = [
+  const table = "CREATE TABLE loans (id INTEGER PRIMARY KEY, book_id INTEGER, member TEXT, day INTEGER)";
+  const out = loansOnly ? [table] : [
     "CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, country TEXT)",
     "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL, author_id INTEGER, year INTEGER, pages INTEGER)",
-    "CREATE TABLE loans (id INTEGER PRIMARY KEY, book_id INTEGER, member TEXT, day INTEGER)",
+    table,
     "CREATE INDEX books_author ON books(author_id)",
     "CREATE INDEX loans_book ON loans(book_id)",
   ];
   const batch = (table, rows) => {
     for (let i = 0; i < rows.length; i += 400) out.push(`INSERT INTO ${table} VALUES ${rows.slice(i, i + 400).join(",")}`);
   };
+  // Always advance the seeded generator through authors and books so both
+  // fixtures insert byte-for-byte identical loan rows in the same order.
   const authors = [];
   for (let i = 1; i <= 300; i++) authors.push(`(${i}, ${q(`${pick(FIRST)} ${pick(LAST)}`)}, ${q(pick(COUNTRIES))})`);
-  batch("authors", authors);
+  if (!loansOnly) batch("authors", authors);
   const books = [];
   for (let i = 1; i <= 4000; i++) {
     const title = `${r() < 0.5 ? "The " : ""}${pick(ADJ)} ${pick(NOUN)}`;
     books.push(`(${i}, ${q(title)}, ${1 + Math.floor(r() * 300)}, ${1890 + Math.floor(r() * 135)}, ${80 + Math.floor(r() * 700)})`);
   }
-  batch("books", books);
+  if (!loansOnly) batch("books", books);
   const loans = [];
   for (let i = 1; i <= 25000; i++) {
     const m = String(1 + Math.floor(r() * 900)).padStart(4, "0");

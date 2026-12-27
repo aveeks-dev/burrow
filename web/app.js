@@ -459,6 +459,7 @@ function drawSweep(samples) {
     const button = document.createElement("button");
     button.type = "button";
     button.dataset.sql = sample.sql;
+    button.setAttribute("aria-pressed", String(sample.sql === $("compare-query").textContent));
     const label = "Members 1–" + sample.last + ". Index " + sample.index.pages + " pages, scan " + sample.scan.pages + " pages.";
     button.setAttribute("aria-label", label);
     button.title = label;
@@ -495,7 +496,11 @@ function runIndexExperiment(event) {
   function fail() {
     comparisonWorker?.terminate();
     comparisonWorker = undefined;
-    status.textContent = "Could not compare plans. Try again.";
+    if ($("compare-results").hidden) {
+      status.textContent = "Could not compare plans. Try again.";
+    } else {
+      $("crossing").textContent = "The chart could not load. Compare again to retry.";
+    }
     lock(false);
   }
   lock(true);
@@ -503,11 +508,21 @@ function runIndexExperiment(event) {
   status.textContent = "Running both query plans…";
   try {
     const bytes = comparisonWorker ? undefined : wasmBytes;
+    if (bytes) {
+      $("sweep").replaceChildren();
+      $("crossing").textContent = "Measuring nine ranges…";
+    }
     comparisonWorker ??= new Worker(new URL("./compare-worker.js", import.meta.url), { type: "module" });
     comparisonWorker.onerror = fail;
     comparisonWorker.onmessage = ({ data }) => {
       if (data.error) return fail();
-      if (data.samples) drawSweep(data.samples);
+      if (data.progress) {
+        status.textContent = data.progress;
+        return;
+      }
+      // The chart may arrive while another range is in flight. Only a
+      // requested report can replace the current result or unlock the form.
+      if (data.samples) return drawSweep(data.samples);
       displayReport(data.report);
       lock(false);
     };

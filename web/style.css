@@ -718,7 +718,7 @@ textarea {
 
 .sweep-panel { background: var(--loam); color: #fcf4e3; border-radius: 12px; padding: clamp(10px, 3vw, 26px); }
 .sweep-panel p { max-width: 68ch; margin: 8px 0; font-size: 14px; }
-#sweep { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); margin: 20px 0; }
+#sweep { min-height: 165px; display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); margin: 20px 0; }
 #sweep button { background: none; padding: 0; border: 0; cursor: pointer; color: inherit; font: 600 clamp(11px, 2vw, 15px) var(--mono); }
 #sweep button:hover, #sweep button[aria-pressed=true] { background: #ffffff1c; color: var(--lamp); }
 #sweep button:focus-visible { outline: 2px solid white; }
