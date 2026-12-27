@@ -80,3 +80,18 @@ function retry(db, original, reuse) {
     }
   }
 }
+
+// Links select one of nine fixed scenarios. Always regenerate the data locally.
+export function linkedCut(url) {
+  const cuts = url.searchParams.getAll("cut");
+  if (url.hash !== "#plug" || cuts.length !== 1) return null;
+  const match = /^([123])-(fresh|stable|after)$/.exec(cuts[0]);
+  return match && { seed: Number(match[1]), view: match[2] };
+}
+
+export function cutURL(base, seed, view) {
+  if (![1, 2, 3].includes(seed) || !["fresh", "stable", "after"].includes(view)) {
+    throw Error("Invalid recovery example");
+  }
+  return new URL(`?cut=${seed}-${view}#plug`, base).href;
+}

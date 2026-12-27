@@ -1,6 +1,6 @@
 import { resultPages } from "./results.js";
 import { pageMap } from "./page-map.js";
-import { runRecovery } from "./recovery.js";
+import { runRecovery, linkedCut, cutURL } from "./recovery.js";
 import { queryHistory } from "./history.js";
 import { loadBurrow } from "./burrow.js";
 import { seedSql } from "./library.js";
@@ -311,7 +311,15 @@ function drawTunnels(tree, touched) {
 const results = [...document.querySelectorAll("#cut-results button")];
 let trials = [];
 
+function showCutLink(view) {
+  $("cut-url").value = cutURL(location.href, trials[0].seed, view);
+  $("cut-url").hidden = true;
+  $("cut-share-result").textContent = "";
+  $("cut-share").hidden = false;
+}
+
 function inspectRetry(strategy) {
+  showCutLink(strategy);
   const { retries } = trials[0];
   for (const key of ["fresh", "stable"]) {
     const button = $(key);
@@ -326,12 +334,13 @@ function inspectRetry(strategy) {
       : "The first batch was absent. Both retries restored all 400 missing loans. Choose Fully written and run both cuts to see when the ID choice matters.";
 }
 
-function inspectCut(index) {
+function inspectCut(index, strategy = "fresh") {
   const trial = trials[index];
   results.forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
   const { earlier, commitFrames, recovered, outcome, after, before, acked, seed } = trial;
   $("retry").hidden = acked;
-  if (!acked) inspectRetry("fresh");
+  if (acked) showCutLink("after");
+  else inspectRetry(strategy);
   const frames = $("frames");
   frames.hidden = false;
   const kept = recovered.discarded;
@@ -358,6 +367,8 @@ function inspectCut(index) {
 
 function clearTrials() {
   trials = [];
+  $("cut-share").hidden = true;
+  $("cut-url").value = "";
   $("retry").hidden = true;
   for (const button of results) {
     button.disabled = true;
@@ -369,7 +380,7 @@ function clearTrials() {
   $("log-caption").textContent = "Run both cuts to compare this disk pattern.";
 }
 
-async function compareCuts() {
+async function compareCuts(view = "fresh") {
   clearTrials();
   $("run-cuts").disabled = $("disk-seed").disabled = true;
   const seed = Number($("disk-seed").value);
@@ -380,7 +391,7 @@ async function compareCuts() {
       button.disabled = false;
       button.querySelector("strong").textContent = trials[i].after + " loans";
     });
-    inspectCut(0);
+    inspectCut(view === "after" ? 1 : 0, view);
   } catch (error) {
     $("log-caption").textContent = "The comparison could not finish.";
     $("verdict").textContent = error.message;
@@ -505,20 +516,24 @@ function runIndexExperiment(event) {
     fail();
   }
 }
-async function main() {
-  $("share-range").onclick = async () => {
-    const field = $("report-url");
+function bindShare(button, field, feedback) {
+  button.onclick = async () => {
     const url = field.value;
     try {
       await navigator.clipboard.writeText(url);
-      if (field.value === url) $("share-result").textContent = "Link copied";
+      if (field.value === url) feedback.textContent = "Link copied";
     } catch {
       if (field.value !== url) return;
-      $("share-result").textContent = "Select and copy this link";
+      feedback.textContent = "Select and copy this link";
       field.hidden = false;
       field.select();
     }
   };
+}
+
+async function main() {
+  bindShare($("share-range"), $("report-url"), $("share-result"));
+  bindShare($("share-cut"), $("cut-url"), $("cut-share-result"));
   $("index-form").oninput = () => $("first-member").setCustomValidity("");
   $("index-form").addEventListener("submit", runIndexExperiment);
   const examples = $("examples");
@@ -577,7 +592,7 @@ async function main() {
       tile.scrollIntoView({ block: "center" });
     }
   };
-  $("run-cuts").onclick = compareCuts;
+  $("run-cuts").onclick = () => compareCuts();
   $("fresh").onclick = () => inspectRetry("fresh");
   $("stable").onclick = () => inspectRetry("stable");
   $("disk-seed").onchange = clearTrials;
@@ -592,8 +607,16 @@ async function main() {
   });
 
   wasmBytes = await (await fetch("burrow.wasm")).arrayBuffer();
-  $("compare-index").disabled = $("run-cuts").disabled = false;
-  const range = linkedRange(new URL(location.href));
+  $("compare-index").disabled = false;
+  const initial = new URL(location.href);
+  const range = linkedRange(initial);
+  const cut = linkedCut(initial);
+  if (cut) {
+    $("disk-seed").value = String(cut.seed);
+    await compareCuts(cut.view);
+  } else {
+    $("run-cuts").disabled = false;
+  }
   if (range) {
     $("first-member").value = range.first;
     $("last-member").value = range.last;
@@ -606,6 +629,7 @@ async function main() {
   updateSelection();
   run();
   if (range && location.hash === "#index-experiment") $("index-experiment").scrollIntoView({behavior:"instant"});
+  if (cut && location.href === initial.href) $("plug").scrollIntoView({behavior:"instant"});
   setStatus(`Ready in ${fmt(Math.round(loadMs))} ms. Try an example or edit the SQL.`);
 }
 

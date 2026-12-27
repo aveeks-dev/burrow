@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { runRecovery, verifyRecovery } from "../web/recovery.js";
+import { runRecovery, verifyRecovery, linkedCut, cutURL } from "../web/recovery.js";
 
 const bytes = await readFile(new URL("../web/burrow.wasm", import.meta.url));
 
@@ -39,4 +39,18 @@ test("retries reuse the recovered snapshot and distinguish duplicate work from a
     assert.deepEqual(trial.retries.stable, { count: 800, conflict: survived, duplicates: 0 });
     assert.equal((await runRecovery(bytes, 1, seed)).retries, null);
   }
+});
+
+test("recovery links preserve only a fixed disk pattern and result selection", () => {
+  const base = "https://example.test/burrow/?sql=example#pages";
+  for (const seed of [1, 2, 3]) for (const view of ["fresh", "stable", "after"]) {
+    const url = new URL(cutURL(base, seed, view));
+    assert.equal(url.search, `?cut=${seed}-${view}`);
+    assert.deepEqual(linkedCut(url), { seed, view });
+  }
+  for (const query of ["0-fresh", "01-stable", "4-after", "3-run", "1-after&cut=2-fresh", "2-stable%0A"]) {
+    assert.equal(linkedCut(new URL(`?cut=${query}#plug`, base)), null);
+  }
+  assert.equal(linkedCut(new URL("?cut=1-after#pages", base)), null);
+  assert.throws(() => cutURL(base, 1, "other"));
 });

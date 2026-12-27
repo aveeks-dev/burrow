@@ -881,7 +881,7 @@ textarea {
   margin: -8px 0 16px;
   font-size: 14px;
 }
-#share-range {
+#share-range, #share-cut {
   background: transparent;
   color: var(--ink);
   border: 1px solid #627169;
@@ -891,7 +891,11 @@ textarea {
   font: inherit;
 }
 #share-range:hover { background: var(--sky-deep); }
-#report-url { min-width: 0; width: 100%; padding: 8px; font-size: 16px; }
+#cut-share { grid-column: 1 / -1; }
+#cut-share[hidden] { display: none; }
+#share-cut { color: var(--lamp); border-color: currentColor; }
+#share-cut:hover { background: var(--rock-2); }
+#report-url, #cut-url { min-width: 0; width: 100%; padding: 8px; font-size: 16px; }
 
 #retry {
   grid-column: 1 / -1;
