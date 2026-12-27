@@ -5,7 +5,7 @@ A relational database written from scratch in Rust. The engine stores rows in B+
 [Run SQL in your browser](https://aveeks-dev.github.io/burrow/) · [Design, tests and limits](docs/design.md)
 
 - **[Follow a lookup](https://aveeks-dev.github.io/burrow/#pages)**. The highlighted leaf holds book 2024. Select another page to compare its keys, space usage and path from the root.
-- **[Cut power during a commit](https://aveeks-dev.github.io/burrow/#plug)**. Run both trials with a partial log write. One copy recovers 400 loans, the other 800. Try a fully written log to see why a transaction can survive even without confirmation.
+- **[Cut power during a commit](https://aveeks-dev.github.io/burrow/#plug)**. Run both trials with a partial log write. One copy recovers 400 loans, the other 800. Choose **Fully written** and compare retries. New IDs duplicate 400 loans. The original IDs prevent a second insert.
 - **[Compare query plans](https://aveeks-dev.github.io/burrow/#index-experiment)**. Looking up member 42 touches 40 pages with an index and 436 without it. Expand the range to all 900 members and the index reads 695 pages.
 
 ## Run locally

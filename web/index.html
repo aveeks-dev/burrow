@@ -137,6 +137,15 @@
           <p class="log-caption" id="log-caption">Select a disk pattern and run both trials. Then choose either result to inspect its log.</p>
           <div class="verdict" id="verdict" role="status" aria-live="polite"></div>
         </div>
+        <div id="retry" hidden>
+          <h3>What if the client retries?</h3>
+          <p>No confirmation came back. Send the same 400 loans again with two different ID strategies. Each test rolls back to the same recovered data.</p>
+          <div class="retry-options" role="group" aria-label="Inspect retry results">
+            <button type="button" id="fresh" aria-pressed="false">New IDs · 801–1200<strong></strong></button>
+            <button type="button" id="stable" aria-pressed="false">Original IDs · 401–800<strong></strong></button>
+          </div>
+          <p role="status" id="retry-detail"></p>
+        </div>
       </section>
 
       <section class="inside" id="inside">

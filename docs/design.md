@@ -32,6 +32,8 @@ The [index experiment](../web/index-experiment.js) runs the same aggregate twice
 
 [Power-cut trials](../web/recovery.js) run in two fresh instances of the Rust engine. They share a simulated disk pattern and start with the same 400 indexed loans. One loses power during commit and the other immediately after acknowledgement. Every trial checks the recovered rows against the original or extended data set and runs the engine’s tree integrity checks. Acknowledged writes must survive. The SQL console is separate, so open transactions there stay open.
 
+When the client gets no acknowledgement, the demo runs two more transactions on the recovered database. Each retries the 400 loans, reads every row, rolls back and verifies the starting snapshot. Fresh IDs produce 1,200 loans if the original write survived. Reusing IDs hits a primary key conflict in that case. The demo only treats this as a successful earlier write after matching all stored values. This assumes stable loan IDs and an immutable batch. A key collision alone cannot establish what the first request wrote.
+
 ## Testing
 
 - **Against SQLite.** `fuzz/differential.mjs` generates random schemas, data, writes and queries,

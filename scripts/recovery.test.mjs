@@ -28,3 +28,15 @@ test("matching counts cannot mask corrupt rows or a broken index", () => {
   assert.throws(() => verifyRecovery(trial, Array(800).fill([1, "bad", 4])), /integrity/);
   assert.throws(() => verifyRecovery({ ...trial, intact: false }, []), /integrity/);
 });
+
+test("retries reuse the recovered snapshot and distinguish duplicate work from an ID conflict", async () => {
+  for (const seed of [1, 2, 3]) {
+    const trial = await runRecovery(bytes, 0, seed);
+    const survived = seed === 3;
+    assert.deepEqual(trial.retries.fresh, {
+      count: survived ? 1200 : 800, conflict: false, duplicates: survived ? 400 : 0,
+    });
+    assert.deepEqual(trial.retries.stable, { count: 800, conflict: survived, duplicates: 0 });
+    assert.equal((await runRecovery(bytes, 1, seed)).retries, null);
+  }
+});

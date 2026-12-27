@@ -33,7 +33,7 @@ export function verifyRecovery(result, actual) {
 
 export async function runRecovery(bytes, phase, seed) {
   const db = await loadBurrow(bytes);
-  db.setLimits(10000, 1000);
+  db.setLimits(10000, 1500);
   const loaded = db.exec(setup);
   if (!loaded.ok) throw Error(loaded.error);
   const earlier = db.schema().walFrames;
@@ -42,5 +42,41 @@ export async function runRecovery(bytes, phase, seed) {
   if (result.acked !== (phase === 1)) throw Error("Unexpected COMMIT acknowledgement.");
   const actual = read(db);
   const outcome = verifyRecovery(result, actual);
-  return { ...result, outcome, before: baseline.length, after: actual.length, earlier, seed };
+  const retries = result.acked ? null : {
+    fresh: retry(db, actual, false),
+    stable: retry(db, actual, true),
+  };
+  return { ...result, retries, outcome, before: baseline.length, after: actual.length, earlier, seed };
+}
+
+// Reuse the exact recovered database for both experiments. An INSERT with
+// fresh IDs can succeed even when the same logical batch is already present.
+const rekeyed = rows.slice(400).map(([id, member, day]) => [id + 400, member, day]);
+
+function execute(db, sql) {
+  const result = db.exec(sql);
+  if (!result.ok) throw Error(result.error);
+}
+
+function retry(db, original, reuse) {
+  execute(db, "BEGIN");
+  try {
+    const result = db.exec(reuse ? addition : insert(rekeyed));
+    const conflict = !result.ok && result.error === "UNIQUE constraint failed: loans.id";
+    if (!result.ok && !(reuse && conflict)) throw Error(result.error);
+    const actual = read(db);
+    // A duplicate key alone is not proof of a previous successful request.
+    // Check every field, including any rows after the first conflicting ID.
+    const expected = reuse ? rows : original.concat(rekeyed);
+    if (JSON.stringify(actual) !== JSON.stringify(expected) ||
+        conflict !== (reuse && original.length === rows.length)) {
+      throw Error("The retried batch did not match the original loans.");
+    }
+    return { count: actual.length, conflict, duplicates: actual.length - rows.length };
+  } finally {
+    execute(db, "ROLLBACK");
+    if (JSON.stringify(read(db)) !== JSON.stringify(original)) {
+      throw Error("The retry changed the recovered database.");
+    }
+  }
 }

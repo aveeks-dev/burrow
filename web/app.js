@@ -311,10 +311,27 @@ function drawTunnels(tree, touched) {
 const results = [...document.querySelectorAll("#cut-results button")];
 let trials = [];
 
+function inspectRetry(strategy) {
+  const { retries } = trials[0];
+  for (const key of ["fresh", "stable"]) {
+    const button = $(key);
+    button.setAttribute("aria-pressed", String(key === strategy));
+    button.querySelector("strong").textContent = fmt(retries[key].count) + " loans";
+  }
+  const { duplicates, conflict } = retries[strategy];
+  $("retry-detail").textContent = duplicates
+    ? "400 duplicate loans. The first batch survived. The retry used different keys, so the database accepted every loan again."
+    : conflict
+      ? "The primary key blocked the retry. Burrow checked every stored value against the original batch before treating it as a match."
+      : "The first batch was absent. Both retries restored all 400 missing loans. Choose Fully written and run both cuts to see when the ID choice matters.";
+}
+
 function inspectCut(index) {
   const trial = trials[index];
   results.forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
   const { earlier, commitFrames, recovered, outcome, after, before, acked, seed } = trial;
+  $("retry").hidden = acked;
+  if (!acked) inspectRetry("fresh");
   const frames = $("frames");
   frames.hidden = false;
   const kept = recovered.discarded;
@@ -341,6 +358,7 @@ function inspectCut(index) {
 
 function clearTrials() {
   trials = [];
+  $("retry").hidden = true;
   for (const button of results) {
     button.disabled = true;
     button.setAttribute("aria-pressed", "false");
@@ -560,6 +578,8 @@ async function main() {
     }
   };
   $("run-cuts").onclick = compareCuts;
+  $("fresh").onclick = () => inspectRetry("fresh");
+  $("stable").onclick = () => inspectRetry("stable");
   $("disk-seed").onchange = clearTrials;
   results.forEach((button, i) => button.onclick = () => inspectCut(i));
   let resizeTimer;

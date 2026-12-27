@@ -495,6 +495,8 @@ textarea {
 }
 
 .tunnels {
+  /* Keep the old paths inside the tree until resize redraws them. */
+  max-width: 100%;
   position: absolute;
   inset: 0;
   pointer-events: none;
@@ -759,13 +761,13 @@ textarea {
   color: inherit;
   background: var(--rock-2);
 }
-#cut-results {
+:is(#cut-results, .retry-options) {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
   margin-bottom: 16px;
 }
-#cut-results button {
+:is(#cut-results, .retry-options) button {
   padding: 12px;
   border-radius: 8px;
   text-align: left;
@@ -775,9 +777,9 @@ textarea {
   color: inherit;
   border: 1px solid #64737a;
 }
-#cut-results button:enabled { cursor: pointer; }
-#cut-results button[aria-pressed=true] { border-color: var(--lamp); color: var(--lamp); }
-#cut-results strong { display: block; margin-top: 6px; font-size: clamp(17px, 2vw, 24px); }
+:is(#cut-results, .retry-options) button:enabled { cursor: pointer; }
+:is(#cut-results, .retry-options) button[aria-pressed=true] { border-color: var(--lamp); color: var(--lamp); }
+:is(#cut-results, .retry-options) strong { display: block; margin-top: 6px; font-size: clamp(17px, 2vw, 24px); }
 .frames[hidden] { display: none; }
 .log-caption { color: #bdc7cd; }
 
@@ -890,3 +892,17 @@ textarea {
 }
 #share-range:hover { background: var(--sky-deep); }
 #report-url { min-width: 0; width: 100%; padding: 8px; font-size: 16px; }
+
+#retry {
+  grid-column: 1 / -1;
+  border-top: 1px solid #64737a;
+  padding-top: 22px;
+}
+#retry h3 { margin: 0; font-size: 22px; }
+#retry p { color: #c6d0d5; margin: 8px 0 16px; max-width: 76ch; }
+.retry-options { max-width: 620px; }
+@media (max-width: 460px) {
+  #retry .retry-options { grid-template-columns: 1fr; }
+  .retry-options button { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+  #retry strong { margin: 0; }
+}
