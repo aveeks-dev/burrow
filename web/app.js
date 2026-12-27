@@ -3,8 +3,7 @@ import { resultPages, cellText } from "./results.js";
 import { pageMap } from "./page-map.js";
 import { runRecovery, linkedCut, cutURL } from "./recovery.js";
 import { queryHistory } from "./history.js";
-import { loadBurrow } from "./burrow.js";
-import { seedSql } from "./library.js";
+import { openConsole } from "./console.js";
 import { linkedRange, reportURL } from "./index-experiment.js";
 
 const $ = (id) => document.getElementById(id);
@@ -187,7 +186,7 @@ function refreshHistory() {
 }
 
 function setReady(ready) {
-  for (const el of document.querySelectorAll("#transaction button, #examples button, #run, #sql, #history")) {
+  for (const el of document.querySelectorAll("#transaction button, #examples button, #run, #history")) {
     el.disabled = !ready;
   }
 }
@@ -213,17 +212,25 @@ const commands = {
 async function run(command) {
   if ($("run").disabled) return;
   const sql = command ? command.toUpperCase() + ";" : $("sql").value;
-  const t = performance.now();
-  let res;
+  const before = schema;
+  const focus = document.activeElement;
+  const controls = document.querySelector(".console");
+  const answer = document.querySelector(".answer");
+  answer.setAttribute("aria-busy", "true");
+  setReady(false);
+  // Keep keyboard focus and selection in the editor during Ctrl+Enter.
+  $("sql").readOnly = true;
+  let res, ms;
+  const progress = setTimeout(() => setStatus("Running SQL…"), 150);
   try {
-    res = db.exec(sql);
+    ({ result: res, ms, schema } = await db.execute(sql));
   } catch (e) {
+    clearTimeout(progress);
     // A WebAssembly trap leaves the module unusable. Start a fresh one.
-    setStatus("The engine crashed on that query. Reloading the sample data…", true);
-    setReady(false);
+    setStatus("The engine stopped. Reloading the sample data…", true);
     clearOutputs();
     try {
-      if (await boot() === null) return;
+      await boot();
       renderGround();
       setReady(true);
       syncControls();
@@ -232,12 +239,14 @@ async function run(command) {
       return;
     }
     setStatus(`The engine crashed (${e.message}) and was restarted with fresh sample data.`, true);
-    return;
+    return false;
+  } finally {
+    clearTimeout(progress);
+    $("sql").readOnly = false;
+    answer.removeAttribute("aria-busy");
   }
-  const ms = performance.now() - t;
+  setReady(true);
   lastPages = res.pages ?? [];
-  const before = schema;
-  schema = db.schema();
   // Show the tree the query spent the most time in.
   const counts = treeHits();
   const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
@@ -253,13 +262,17 @@ async function run(command) {
   refreshHistory();
   if (command && res.ok) {
     setStatus(commands[command]);
-    $("mode").focus({ preventScroll: true });
   } else if (res.ok && sql === EXAMPLES[3][1]) {
     setStatus("Index built. Run “Loans by one member” again to see the change.");
   } else if (comparison) {
     $("status").append(" " + comparison);
   }
   renderGround();
+  if (document.activeElement === document.body && controls.contains(focus)) {
+    const target = command ? $("mode") : focus.disabled ? $("run") : focus;
+    target.focus({ preventScroll: true });
+  }
+  return true;
 }
 
 function treeHits() {
@@ -469,18 +482,12 @@ let wasmBytes;
 /** Start a fresh engine and load the sample library. Returns the load time in ms. */
 async function boot() {
   transactionOpen = false;
-  db = await loadBurrow(wasmBytes);
+  db?.close();
   setStatus("Building the library: 300 authors, 4,000 books, 25,000 loans…");
-  await new Promise((r) => setTimeout(r, 0));
-  const t = performance.now();
-  const res = db.exec(["BEGIN", ...seedSql(), "COMMIT"].join(";\n"));
-  if (!res.ok) {
-    setStatus(`Could not build the sample data: ${res.error}`, true);
-    return null;
-  }
+  db = await openConsole(wasmBytes);
   lastPages = [];
-  schema = db.schema();
-  return performance.now() - t;
+  schema = db.initial.schema;
+  return db.initial.ms;
 }
 
 let comparisonWorker;
@@ -703,14 +710,14 @@ async function main() {
     $("index-form").requestSubmit();
   }
   const loadMs = await boot();
-  if (loadMs === null) return;
   setReady(true);
+  $("sql").disabled = false;
   $("sql").value = EXAMPLES[0][1];
   updateSelection();
-  run();
+  if (!(await run())) return;
   if (range && location.hash === "#index-experiment") $("index-experiment").scrollIntoView({behavior:"instant"});
   if (cut && location.href === initial.href) $("plug").scrollIntoView({behavior:"instant"});
-  setStatus(`Ready in ${fmt(Math.round(loadMs))} ms. Try an example or edit the SQL.`);
+  setStatus(`Library built in ${fmt(Math.round(loadMs))} ms. Try an example or edit the SQL.`);
 }
 
 main().catch((e) => setStatus(`Could not start: ${e.message}`, true));

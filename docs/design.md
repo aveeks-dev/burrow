@@ -26,6 +26,10 @@
 
 ## Browser experiments
 
+A [dedicated worker](../web/console.js) builds the library and runs one SQL batch at a time. Each reply pairs the result with its tree snapshot. The elapsed query time covers execution in the WebAssembly wrapper, excluding schema inspection, message delivery and rendering. Browsers that block worker startup can run the console on the main thread. An engine crash discards the in-memory database and reloads the samples without resubmitting the query.
+
+Run **Loans by one member**, choose **Begin transaction**, then **Index that column**. Repeat the lookup to see 396 fewer pages. Choose **Roll back** and run the lookup once more. The plan returns to a scan. The console compares leaf cell counts before and after each batch to show row-count changes without issuing extra queries.
+
 The [console](../web/results.js) keeps the most recent run’s outputs in memory. Try **Undo with ROLLBACK** on a fresh library. Statement 3 sees 18,274 loans inside the transaction and statement 5 sees 25,000 after rollback. Switching statements or browsing the first 500 rows never executes the SQL again.
 
 Choose **Browse the catalog** and filter the preview by a title or year. Matching cells are highlighted. Filtering looks for literal text inside each cell, ignoring case, and only considers rows already in the preview. Use a SQL `WHERE` clause to search the entire table. **One row at a time** stacks fields for narrow screens. Each statement keeps its own position, filter and layout until the next execution.
