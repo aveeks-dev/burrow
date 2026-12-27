@@ -1024,3 +1024,20 @@ textarea {
 #loan-inspector tbody th { font-weight: 450; }
 #loan-inspector td { font-variant-numeric: tabular-nums; font-weight: 700; }
 #loan-inspector #loan-match { margin: 12px 0 0; font-size: 14px; }
+
+#check-patterns { background: transparent; color: var(--lamp); margin: 6px 0; }
+#patterns { grid-column: 1 / -1; border-top: 1px solid #637077; padding-top: 20px; }
+#patterns h3 { margin: 0; font-size: 22px; }
+#patterns p { color: #c6d0d5; max-width: 76ch; margin: 8px 0 12px; }
+#patterns #pattern-counts { color: var(--lamp); font-weight: 700; }
+#pattern-progress { width: 100%; accent-color: var(--lamp); height: 10px; }
+#pattern-grid { display: grid; grid-template-columns: repeat(8,minmax(0,1fr)); gap: 6px; }
+#pattern-grid button { border: 1px solid #708189; border-radius: 6px; background: var(--rock-2); min-height: 46px; color: inherit; font: 650 14px var(--mono); cursor: pointer; padding: 4px; }
+#pattern-grid .complete { background: #204741; color: #bcf9d9; }
+#pattern-grid .torn { background: #533727; color: #ffd5b1; }
+#pattern-grid button:hover { border-color: var(--lamp); }
+#pattern-grid button[aria-pressed=true] { outline: 2px solid var(--lamp); outline-offset: -2px; }
+#pattern-grid button:focus-visible { outline: 3px solid white; outline-offset: 0; }
+#cut-results { scroll-margin-top: 16px; }
+@media (max-width: 980px) { #pattern-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
+@media (max-width: 510px) { #pattern-grid { grid-template-columns: repeat(3,minmax(0,1fr)); } }

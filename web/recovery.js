@@ -97,16 +97,27 @@ function retry(db, original, reuse) {
   }
 }
 
-// Links select one of nine fixed scenarios. Always regenerate the data locally.
+export const patternCount = 24;
+function validSeed(seed) {
+  return Number.isInteger(seed) && seed >= 1 && seed <= patternCount;
+}
+
+export async function recoveryPair(bytes, seed) {
+  if (!validSeed(seed)) throw Error("Invalid disk pattern");
+  return Promise.all([0, 1].map(phase => runRecovery(bytes, phase, seed)));
+}
+
+// A link runs one pair only, never the full sweep or arbitrary SQL.
 export function linkedCut(url) {
   const cuts = url.searchParams.getAll("cut");
   if (url.hash !== "#plug" || cuts.length !== 1) return null;
-  const match = /^([123])-(fresh|stable|after)$/.exec(cuts[0]);
-  return match && { seed: Number(match[1]), view: match[2] };
+  const match = /^([1-9][0-9]?)-(fresh|stable|after)$/.exec(cuts[0]);
+  if (!match || !validSeed(Number(match[1]))) return null;
+  return { seed: Number(match[1]), view: match[2] };
 }
 
 export function cutURL(base, seed, view) {
-  if (![1, 2, 3].includes(seed) || !["fresh", "stable", "after"].includes(view)) {
+  if (!validSeed(seed) || !["fresh", "stable", "after"].includes(view)) {
     throw Error("Invalid recovery example");
   }
   return new URL(`?cut=${seed}-${view}#plug`, base).href;

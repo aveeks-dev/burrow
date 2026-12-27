@@ -40,6 +40,10 @@ The [index experiment](../web/index-experiment.js) runs the same aggregate on tw
 
 [Power-cut trials](../web/recovery.js) run in two fresh instances of the Rust engine. They share a simulated disk pattern and start with the same 400 indexed loans. One loses power during commit and the other immediately after acknowledgement. Every trial checks the recovered rows against the original or extended data set and runs the engine’s tree integrity checks. Acknowledged writes must survive. The SQL console is separate, so open transactions there stay open.
 
+Choose **Test 24 patterns** to run 48 recoveries in a worker. The worker finishes a pair before starting the next. Stopping keeps verified results available without affecting the SQL session. Each tile reopens its two snapshots, and a shared link computes just that pair on the recipient’s device. If the browser blocks workers, single pairs still run locally.
+
+With this workload, the unacknowledged commit disappeared in seven cases, tore in eight and survived in nine. All 24 acknowledged commits survived. These are outcomes for a particular set of seeds, with no claim about the likelihood of real hardware failures. [The test](../scripts/recovery.test.mjs) checks both phases and the retry counts across all seeds.
+
 When the client gets no acknowledgement, the demo runs two more transactions on the recovered database. Each retries the 400 loans, reads every row, rolls back and verifies the starting snapshot. Fresh IDs produce 1,200 loans if the original write survived. Reusing IDs hits a primary key conflict in that case. The demo only treats this as a successful earlier write after matching all stored values. This assumes stable loan IDs and an immutable batch. A key collision alone cannot establish what the first request wrote.
 
 The slider follows any one of the 400 inputs through restart and both retries. It pairs the original and replacement keys by their position in the submitted batch, then looks up those keys in each snapshot read from Burrow. Two loans with the same member and day could be separate requests, so those fields never determine identity.

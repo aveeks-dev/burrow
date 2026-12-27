@@ -143,6 +143,7 @@
             <option value="3">Fully written · seed 3</option>
           </select>
           <button type="button" disabled class="plug" id="run-cuts">Run both power cuts</button>
+          <button type="button" disabled id="check-patterns" class="plug" aria-controls="patterns">Test 24 patterns</button>
           <p class="fine">Each run starts fresh. Your SQL console stays untouched.</p>
         </div>
         <div class="log">
@@ -154,6 +155,14 @@
           <p class="log-caption" id="log-caption">Select a disk pattern and run both trials. Then choose either result to inspect its log.</p>
           <div class="verdict" id="verdict" role="status" aria-live="polite"></div>
         </div>
+        <section id="patterns" aria-label="Disk pattern checks" hidden>
+          <h3>Which writes survive?</h3>
+          <p id="pattern-summary" role="status"></p>
+          <progress id="pattern-progress" aria-label="Pairs checked" value="0" max="24"></progress>
+          <p id="pattern-counts"></p>
+          <p>Pick a tile to inspect both logs and retries. Colors show what survived during commit. These fixed cases don’t estimate real disk failure rates.</p>
+          <div id="pattern-grid"></div>
+        </section>
         <div id="retry" hidden>
           <h3 id="retry-title" tabindex="-1">What if the client retries?</h3>
           <p>No confirmation came back. Send the same 400 loans again with two different ID strategies. Each test rolls back to the same recovered data.</p>

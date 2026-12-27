@@ -1,7 +1,7 @@
 import { changes } from "./changes.js";
 import { resultPages, cellText } from "./results.js";
 import { pageMap } from "./page-map.js";
-import { runRecovery, linkedCut, cutURL } from "./recovery.js";
+import { recoveryPair, patternCount, linkedCut, cutURL } from "./recovery.js";
 import { queryHistory } from "./history.js";
 import { openConsole } from "./console.js";
 import { linkedRange, reportURL } from "./index-experiment.js";
@@ -460,12 +460,13 @@ function inspectCut(index, strategy = "fresh") {
       ? "The disk kept the full write, including its commit record. The yellow frames were replayed even though the caller never received confirmation."
       : outcome === "lost"
         ? "The dashed frames vanished before the log was synced. Recovery found only the earlier commit."
-        : `Only ${kept} of ${commitFrames} new frames passed validation. The striped suffix failed the checksum chain. Without a valid commit record, recovery ignored the entire batch.`;
+        : `Only ${kept} of ${commitFrames} new frames passed validation. ${fmt(recovered.tornBytes)} trailing bytes could not form valid log frames. Without a valid commit record, recovery ignored the entire batch.`;
   $("verdict").innerHTML = `<h3>${heading}</h3><p>${detail}</p>
     <p>${before} loans before · ${after} after restart. All stored rows matched the expected values. Tree and index checks passed.</p>`;
 }
 
 function clearTrials() {
+  for (const tile of $("pattern-grid").children) tile.setAttribute("aria-pressed", "false");
   trials = [];
   $("cut-share").hidden = true;
   $("cut-url").value = "";
@@ -480,23 +481,127 @@ function clearTrials() {
   $("log-caption").textContent = "Run both cuts to compare this disk pattern.";
 }
 
+function showPair(pair, view) {
+  trials = pair;
+  const seed = pair[0].seed;
+  $("disk-seed").value = String(seed);
+  results.forEach((button, i) => {
+    button.disabled = false;
+    button.querySelector("strong").textContent = trials[i].after + " loans";
+  });
+  for (const tile of $("pattern-grid").children) {
+    tile.setAttribute("aria-pressed", String(Number(tile.value) === seed));
+  }
+  inspectCut(view === "after" ? 1 : 0, view);
+}
+
+function lockTrials(busy) {
+  $("run-cuts").disabled = $("disk-seed").disabled = busy;
+  $("check-patterns").disabled = busy && !sweeping;
+  for (const tile of $("pattern-grid").children) tile.disabled = busy && !sweeping;
+}
+
+let sweeping;
+function stopSweep(message) {
+  sweeping.terminate();
+  sweeping = null;
+  $("check-patterns").textContent = "Test 24 patterns";
+  $("pattern-summary").textContent = message;
+  lockTrials(false);
+}
+
+function sweepPatterns() {
+  const grid = $("pattern-grid");
+  if (sweeping) {
+    stopSweep("Stopped after " + grid.childElementCount + " verified pairs.");
+    return;
+  }
+  $("patterns").hidden = false;
+  $("pattern-progress").value = 0;
+  $("pattern-counts").textContent = "";
+  grid.replaceChildren();
+  const totals = { lost: 0, torn: 0, complete: 0 };
+  let worker;
+  try {
+    worker = new Worker(new URL("./recovery-worker.js", import.meta.url), { type: "module" });
+    worker.postMessage({ bytes: wasmBytes });
+  } catch {
+    worker?.terminate();
+    $("pattern-summary").textContent = "This browser blocked background checks. Run one pair with the disk selector above.";
+    return;
+  }
+  sweeping = worker;
+  lockTrials(true);
+  $("check-patterns").textContent = "Stop checks";
+  $("pattern-summary").textContent = "Running paired power cuts and checking every row and tree…";
+  worker.onerror = worker.onmessageerror = () => {
+    if (sweeping === worker) stopSweep("Background checks stopped. Try a single disk pattern.");
+  };
+  worker.onmessage = ({ data }) => {
+    if (sweeping !== worker) return;
+    if (data.error) {
+      stopSweep("Stopped at seed " + data.seed + ". " + data.error);
+      return;
+    }
+    const { pair } = data;
+    const { seed, outcome } = pair[0];
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.value = seed;
+    tile.className = outcome;
+    tile.setAttribute("aria-pressed", String(trials[0]?.seed === seed));
+    const label = { lost: "Lost", torn: "Partial", complete: "Full" }[outcome];
+    tile.textContent = seed + " · " + label;
+    tile.setAttribute("aria-label", "Seed " + seed + " · " + label + " write");
+    tile.onclick = () => {
+      showPair(pair, "fresh");
+      results[0].focus({ preventScroll: true });
+      $("cut-results").scrollIntoView({ block: "start" });
+    };
+    grid.append(tile);
+    totals[outcome]++;
+    $("pattern-progress").value = seed;
+    $("pattern-counts").textContent = totals.lost + " lost · " +
+      totals.torn + " partial · " + totals.complete + " full";
+    if (seed === patternCount) {
+      stopSweep("All " + (2 * seed) + " recoveries passed. Every acknowledged commit kept all 800 loans.");
+    }
+  };
+}
+
+// One fixed pair can still run locally if module workers are unavailable.
+// An actual failed integrity check must surface without a second attempt.
+async function checkPair(seed) {
+  let worker;
+  let reply;
+  try {
+    worker = new Worker(new URL("./recovery-worker.js", import.meta.url), { type: "module" });
+    reply = await new Promise((resolve, reject) => {
+      worker.onmessage = event => resolve(event.data);
+      worker.onerror = worker.onmessageerror = reject;
+      worker.postMessage({ bytes: wasmBytes, single: seed });
+    });
+  } catch {
+    return recoveryPair(wasmBytes, seed);
+  } finally {
+    worker?.terminate();
+  }
+  if (reply.error) throw Error(reply.error);
+  return reply.pair;
+}
+
 async function compareCuts(view = "fresh") {
   clearTrials();
-  $("run-cuts").disabled = $("disk-seed").disabled = true;
+  lockTrials(true);
   const seed = Number($("disk-seed").value);
   $("log-caption").textContent = "Reopening both databases and checking every row…";
   try {
-    trials = await Promise.all([0, 1].map(phase => runRecovery(wasmBytes, phase, seed)));
-    results.forEach((button, i) => {
-      button.disabled = false;
-      button.querySelector("strong").textContent = trials[i].after + " loans";
-    });
-    inspectCut(view === "after" ? 1 : 0, view);
+    showPair(await checkPair(seed), view);
   } catch (error) {
     $("log-caption").textContent = "The comparison could not finish.";
     $("verdict").textContent = error.message;
   } finally {
-    $("run-cuts").disabled = $("disk-seed").disabled = false;
+    lockTrials(false);
   }
 }
 
@@ -704,6 +809,10 @@ async function main() {
       tile.scrollIntoView({ block: "center" });
     }
   };
+  for (let seed = 4; seed <= patternCount; seed++) {
+    $("disk-seed").add(new Option("Seed " + seed, String(seed)));
+  }
+  $("check-patterns").onclick = sweepPatterns;
   $("run-cuts").onclick = () => compareCuts();
   $("jump-retry").onclick = () => {
     $("retry-title").focus({ preventScroll: true });
@@ -732,7 +841,7 @@ async function main() {
     $("disk-seed").value = String(cut.seed);
     await compareCuts(cut.view);
   } else {
-    $("run-cuts").disabled = false;
+    lockTrials(false);
   }
   if (range) {
     $("first-member").value = range.first;
