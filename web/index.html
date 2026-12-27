@@ -28,20 +28,24 @@
     <main>
       <section class="surface">
         <div class="intro">
-          <h1>Every query digs. See how far down it goes.</h1>
+          <h1>See what SQL reads.</h1>
           <p>
-            Burrow is a SQL database in Rust, running here as WebAssembly on a library of 29,300 rows.
-            Run a query and the ground below lights up each 4&nbsp;KB page it read. <a href="#index-experiment">Compare an index with a full scan.</a> Further down, cut the power
-            halfway through a commit and see what the write-ahead log saves.
+            Run a Rust database in your browser. Query 29,300 library records and watch each 4&nbsp;KB page light up.
+            <a href="#index-experiment">Compare an index with a full scan.</a>
           </p>
         </div>
 
         <div class="console">
           <div class="examples" id="examples" role="group" aria-label="Example queries"></div>
-          <label class="sr" for="sql">SQL</label>
-          <textarea id="sql" spellcheck="false" autocomplete="off" rows="4"></textarea>
+          <div class="editor-bar">
+            <label for="sql">SQL</label>
+            <select id="history" aria-label="Load previous SQL without running it" disabled>
+              <option value="">Query history</option>
+            </select>
+          </div>
+          <textarea id="sql" disabled autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" rows="4"></textarea>
           <div class="run-row">
-            <button id="run" class="run" type="button">Run <kbd>Ctrl Enter</kbd></button>
+            <button id="run" disabled class="run" type="button">Run <kbd>Ctrl Enter</kbd></button>
             <p id="status" class="status" role="status" aria-live="polite">Loading the engine…</p>
           </div>
         </div>
@@ -95,8 +99,8 @@
             sector, like on a real disk. Burrow reopens and replays only what its checksums vouch for.
           </p>
           <div class="plug-buttons">
-            <button type="button" class="plug" data-phase="0">Cut power during COMMIT</button>
-            <button type="button" class="plug ghost" data-phase="1">Cut power after COMMIT returns</button>
+            <button type="button" disabled class="plug" data-phase="0">Cut power during COMMIT</button>
+            <button type="button" disabled class="plug ghost" data-phase="1">Cut power after COMMIT returns</button>
           </div>
           <p class="fine">Each run inserts 400 loans in one transaction, then crashes.</p>
         </div>

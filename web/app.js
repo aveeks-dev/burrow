@@ -1,3 +1,4 @@
+import { queryHistory } from "./history.js";
 import { loadBurrow } from "./burrow.js";
 import { rng, seedSql } from "./library.js";
 import { createIndexExperiment, compareAccess } from "./index-experiment.js";
@@ -73,12 +74,12 @@ function renderResult(res, ms) {
   const affected = outs.reduce((n, o) => n + o.affected, 0);
   const cells = [
     [fmt(unique.size), unique.size === 1 ? "page read" : "pages read", "lit"],
-    [fmt(examined), "rows examined"],
+    [fmt(examined), examined === 1 ? "row examined" : "rows examined"],
   ];
   if (returned !== null) cells.push([fmt(returned), returned === 1 ? "row returned" : "rows returned"]);
   if (affected) cells.push([fmt(affected), "rows changed"]);
   if (res.io.frames) cells.push([fmt(res.io.frames), "log frames written"]);
-  cells.push([ms < 1 ? "<1" : ms.toFixed(ms < 10 ? 1 : 0), "ms in your browser"]);
+  cells.push([ms < 1 ? "<1" : ms.toFixed(ms < 10 ? 1 : 0), "ms elapsed"]);
   counters.innerHTML = cells
     .map(([n, label, cls]) => `<div class="counter ${cls ?? ""}"><b>${n}</b><span>${label}</span></div>`)
     .join("");
@@ -87,7 +88,36 @@ function renderResult(res, ms) {
   setStatus(`Ran in ${ms.toFixed(1)} ms.${note}${txn}`);
 }
 
+const history = queryHistory();
+let draft = null;
+let transactionOpen = false;
+
+function pendingStatus(action) {
+  setStatus(action + " Run to update results." + (transactionOpen ? " Transaction still open." : ""));
+}
+
+function updateSelection() {
+  for (const button of $("examples").children) {
+    button.setAttribute("aria-pressed", String($("sql").value === EXAMPLES[button.dataset.i][1]));
+  }
+}
+
+function refreshHistory() {
+  const menu = $("history");
+  menu.replaceChildren(new Option("Query history", ""));
+  if (draft !== null) menu.add(new Option("Restore draft", "draft"));
+  history.options().forEach(([, label], i) => menu.add(new Option(label, String(i))));
+  menu.value = "";
+}
+
+function setReady(ready) {
+  for (const el of document.querySelectorAll("#examples button, #run, #sql, #history, .plug")) {
+    el.disabled = !ready;
+  }
+}
+
 async function run() {
+  if ($("run").disabled) return;
   const sql = $("sql").value;
   const t = performance.now();
   let res;
@@ -96,7 +126,18 @@ async function run() {
   } catch (e) {
     // A WebAssembly trap leaves the module unusable. Start a fresh one.
     setStatus("The engine crashed on that query. Reloading the sample data…", true);
-    await boot();
+    setReady(false);
+    $("result").replaceChildren();
+    $("counters").replaceChildren();
+    $("plan").replaceChildren();
+    try {
+      if (await boot() === null) return;
+      renderGround();
+      setReady(true);
+    } catch {
+      setStatus("Could not restart the engine. Reload this tab to try again.", true);
+      return;
+    }
     setStatus(`The engine crashed (${e.message}) and was restarted with fresh sample data.`, true);
     return;
   }
@@ -108,8 +149,16 @@ async function run() {
   const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
   if (best && best[1] > 0) activeTree = best[0];
   if (!schema.trees.some((t) => t.name === activeTree)) activeTree = schema.trees[0]?.name;
+  transactionOpen = res.inTxn;
   renderResult(res, ms);
-  if (res.ok && /create\s+index/i.test(sql)) setStatus("Index built. Now run “Loans by one member” again and compare the pages read.");
+  const comparison = history.record(sql, res.ok ? new Set(lastPages).size : null);
+  if (draft === sql) draft = null;
+  refreshHistory();
+  if (res.ok && !res.inTxn && sql === EXAMPLES[3][1]) {
+    setStatus("Index built. Run “Loans by one member” again to see the change.");
+  } else if (comparison) {
+    $("status").append(" " + comparison);
+  }
   renderGround();
 }
 
@@ -284,6 +333,7 @@ let wasmBytes;
 
 /** Start a fresh engine and load the sample library. Returns the load time in ms. */
 async function boot() {
+  transactionOpen = false;
   db = await loadBurrow(wasmBytes);
   setStatus("Building the library: 300 authors, 4,000 books, 25,000 loans…");
   await new Promise((r) => setTimeout(r, 0));
@@ -390,13 +440,29 @@ async function main() {
   $("index-form").oninput = () => $("first-member").setCustomValidity("");
   $("index-form").addEventListener("submit", runIndexExperiment);
   const examples = $("examples");
-  examples.innerHTML = EXAMPLES.map(([label], i) => `<button type="button" data-i="${i}" aria-pressed="false">${esc(label)}</button>`).join("");
+  examples.innerHTML = EXAMPLES.map(([label], i) => `<button type="button" disabled data-i="${i}" aria-pressed="false">${esc(label)}</button>`).join("");
   examples.addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (!b) return;
-    examples.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
     $("sql").value = EXAMPLES[b.dataset.i][1];
+    updateSelection();
     run();
+  });
+  $("sql").addEventListener("input", () => {
+    const firstEdit = draft === null;
+    draft = $("sql").value;
+    updateSelection();
+    if (firstEdit) refreshHistory();
+    pendingStatus("Edited.");
+  });
+  $("history").addEventListener("change", (event) => {
+    const key = event.target.value;
+    if (!key) return;
+    $("sql").value = key === "draft" ? draft : history.options()[Number(key)][0];
+    event.target.value = "";
+    updateSelection();
+    pendingStatus("Loaded into the editor.");
+    $("sql").focus();
   });
   $("run").addEventListener("click", run);
   $("sql").addEventListener("keydown", (e) => {
@@ -422,11 +488,12 @@ async function main() {
   $("compare-index").disabled = false;
   const loadMs = await boot();
   if (loadMs === null) return;
-  examples.querySelector("button").setAttribute("aria-pressed", "true");
+  setReady(true);
   $("sql").value = EXAMPLES[0][1];
+  updateSelection();
   run();
   drawIdleLog();
-  setStatus(`Loaded 29,300 rows in ${fmt(Math.round(loadMs))} ms. Pick an example or write your own SQL.`);
+  setStatus(`Ready in ${fmt(Math.round(loadMs))} ms. Try an example or edit the SQL.`);
 }
 
 main().catch((e) => setStatus(`Could not start: ${e.message}`, true));

@@ -25,7 +25,9 @@ jobs:
         env:
           CRASH_RUNS: 1000
       - name: Build WebAssembly
-        run: cargo build --release --lib --target wasm32-unknown-unknown
+        run: sh scripts/build-web.sh
+      - name: Test browser experiments and query history
+        run: node --test scripts/*.test.mjs
       - name: Compare against SQLite (1000 random workloads)
         run: node fuzz/differential.mjs 1000 150 "$GITHUB_RUN_NUMBER"
 

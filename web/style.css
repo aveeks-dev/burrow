@@ -751,3 +751,35 @@ textarea {
 #sweep i { position: absolute; bottom: 0; left: 22%; width: 56%; background: var(--lamp); border-radius: 3px 3px 0 0; }
 #compare-status { font-weight: 670; }
 .index-experiment { scroll-margin-top: 16px; }
+
+.editor-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 650;
+}
+#history {
+  width: 10rem;
+  max-width: 75%;
+  padding: 6px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid #81949e;
+  border-radius: 6px;
+}
+.console :disabled { opacity: .6; cursor: wait; }
+.console { min-width: 0; }
+.status { overflow-wrap: anywhere; }
+@media (max-width: 860px) {
+  .surface { row-gap: 16px; }
+  .intro h1 { max-width: none; }
+  .top nav a[href="#inside"], .run kbd { display: none; }
+  textarea, #history { font-size: 16px; }
+  .examples button { min-height: 36px; }
+  .counters { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .counter b { font-size: 20px; overflow-wrap: anywhere; }
+  .counter span { line-height: 1.3; }
+}
