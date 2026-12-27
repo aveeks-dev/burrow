@@ -1,3 +1,4 @@
+import { resultPages } from "./results.js";
 import { pageMap } from "./page-map.js";
 import { runRecovery } from "./recovery.js";
 import { queryHistory } from "./history.js";
@@ -21,7 +22,7 @@ const EXAMPLES = [
   ["First page, no sort", "SELECT id, title FROM books\nORDER BY id\nLIMIT 8;"],
   [
     "Undo with ROLLBACK",
-    "BEGIN;\nDELETE FROM loans WHERE day < 200;\nSELECT count(*) AS left_inside_txn FROM loans;\nROLLBACK;",
+    "BEGIN;\nDELETE FROM loans WHERE day < 200;\nSELECT count(*) AS during_delete FROM loans;\nROLLBACK;\nSELECT count(*) AS after_rollback FROM loans;",
   ],
 ];
 
@@ -40,50 +41,89 @@ function setStatus(text, isError = false) {
   $("status").classList.toggle("error", isError);
 }
 
+function clearOutputs() {
+  $("statement-label").hidden = $("row-window").hidden = $("batch").hidden = true;
+  $("statement").replaceChildren();
+  $("statement").onchange = $("previous-rows").onclick = $("next-rows").onclick = null;
+  for (const id of ["result", "plan", "counters", "range"]) $(id).replaceChildren();
+}
+
+function browseOutputs(outs) {
+  if (!outs.length) return;
+  const { selected, labels, page } = resultPages(outs);
+  const menu = $("statement");
+  if (outs.length > 1) {
+    $("batch").hidden = $("statement-label").hidden = false;
+    $("batch").textContent = `Run totals · ${fmt(outs.length)} statements`;
+    const options = document.createDocumentFragment();
+    labels.forEach((label, i) => options.append(new Option(label, String(i))));
+    menu.replaceChildren(options);
+    menu.selectedIndex = selected;
+    menu.onchange = () => show(menu.selectedIndex);
+  }
+  function show(index, offset) {
+    const { output, rows, summary, plan, previous, next } = page(index, offset);
+    const result = $("result");
+    result.scrollTop = result.scrollLeft = 0;
+    $("plan").textContent = plan;
+    $("row-window").hidden = !summary || (outs.length === 1 && output.total <= rows.length && output.total > 0);
+    $("range").textContent = summary;
+    const prev = $("previous-rows"), more = $("next-rows");
+    prev.parentElement.hidden = previous === null && next === null;
+    const focused = document.activeElement;
+    prev.disabled = previous === null;
+    more.disabled = next === null;
+    if (focused === more && more.disabled && !prev.disabled) prev.focus({ preventScroll: true });
+    if (focused === prev && prev.disabled && !more.disabled) more.focus({ preventScroll: true });
+    prev.onclick = () => show(index, previous);
+    more.onclick = () => show(index, next);
+    if (output.columns.length) {
+      const head = output.columns.map(c => `<th scope="col">${esc(c)}</th>`).join("");
+      const body = rows.map(r => `<tr>${r.map(v => {
+        if (v === null) return '<td class="null">NULL</td>';
+        if (typeof v === "string") return `<td>${esc(v)}</td>`;
+        return `<td class="num">${esc(typeof v === "object" ? v.int : v)}</td>`;
+      }).join("")}</tr>`).join("");
+      result.innerHTML = `<table><caption class="sr-only">Statement ${index + 1} result</caption><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+    } else {
+      result.innerHTML = `<p class="msg">${esc(output.message || "Done.")}</p>`;
+    }
+  }
+  show(selected);
+}
+
 function renderResult(res, ms) {
-  const result = $("result");
-  const plan = $("plan");
+  clearOutputs();
   const counters = $("counters");
   if (!res.ok) {
-    result.innerHTML = `<p class="msg">${esc(res.error)}</p>`;
-    plan.textContent = "";
-    counters.innerHTML = "";
-    const txn = res.inTxn ? " The statements before it ran, and their transaction is still open: run COMMIT or ROLLBACK." : "";
+    $("result").innerHTML = `<p class="msg">${esc(res.error)}</p>`;
+    const txn = res.inTxn ? " A transaction is still open: run COMMIT or ROLLBACK." : " Check for earlier changes before retrying writes.";
     setStatus(res.error + txn, true);
     return;
   }
   const outs = res.results;
-  const shown = [...outs].reverse().find((o) => o.columns.length) ?? outs.at(-1);
-  const messages = outs.filter((o) => o.message).map((o) => o.message);
-  if (shown && shown.columns.length) {
-    const rows = shown.rows.slice(0, 200);
-    const head = shown.columns.map((c) => `<th>${esc(c)}</th>`).join("");
-    const body = rows
-      .map((r) => `<tr>${r.map((v) => (v === null ? '<td class="null">NULL</td>' : typeof v === "number" ? `<td class="num">${v}</td>` : `<td>${esc(typeof v === "object" ? v.int : v)}</td>`)).join("")}</tr>`)
-      .join("");
-    result.innerHTML = `<table><caption class="sr-only">Query result</caption><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
-  } else {
-    result.innerHTML = `<p class="msg">${esc(messages.join(" · ") || "Done.")}</p>`;
+  browseOutputs(outs);
+  if (!outs.length) {
+    setStatus("Enter a SQL statement." + (res.inTxn ? " A transaction is still open." : ""));
+    return;
   }
-  const planLines = shown?.plan ?? [];
-  plan.textContent = planLines.length && !/^EXPLAIN/i.test($("sql").value.trim()) ? planLines.join("\n") : "";
 
   const unique = new Set(res.pages);
   const examined = outs.reduce((n, o) => n + o.examined, 0);
-  const returned = shown?.columns.length ? (shown.total ?? shown.rows.length) : null;
+  const returned = outs.some(o => o.columns.length) ? outs.reduce((n, o) => n + o.total, 0) : null;
   const affected = outs.reduce((n, o) => n + o.affected, 0);
   const cells = [
     [fmt(unique.size), unique.size === 1 ? "page read" : "pages read", "lit"],
     [fmt(examined), examined === 1 ? "row examined" : "rows examined"],
   ];
   if (returned !== null) cells.push([fmt(returned), returned === 1 ? "row returned" : "rows returned"]);
-  if (affected) cells.push([fmt(affected), "rows changed"]);
+  if (affected) cells.push([fmt(affected), affected === 1 ? "row affected" : "rows affected"]);
   if (res.io.frames) cells.push([fmt(res.io.frames), "log frames written"]);
   cells.push([ms < 1 ? "<1" : ms.toFixed(ms < 10 ? 1 : 0), "ms elapsed"]);
   counters.innerHTML = cells
     .map(([n, label, cls]) => `<div class="counter ${cls ?? ""}"><b>${n}</b><span>${label}</span></div>`)
     .join("");
-  const note = messages.length && shown?.columns.length ? ` ${messages.join(" · ")}.` : "";
+  const note = outs.length > 1 ? " Select a statement to review its output." : "";
   const txn = res.inTxn ? " A transaction is still open: run COMMIT or ROLLBACK." : "";
   setStatus(`Ran in ${ms.toFixed(1)} ms.${note}${txn}`);
 }
@@ -127,9 +167,7 @@ async function run() {
     // A WebAssembly trap leaves the module unusable. Start a fresh one.
     setStatus("The engine crashed on that query. Reloading the sample data…", true);
     setReady(false);
-    $("result").replaceChildren();
-    $("counters").replaceChildren();
-    $("plan").replaceChildren();
+    clearOutputs();
     try {
       if (await boot() === null) return;
       renderGround();

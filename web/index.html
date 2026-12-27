@@ -51,7 +51,18 @@
         </div>
 
         <div class="answer">
+          <p id="batch" hidden></p>
           <div class="counters" id="counters"></div>
+          <label id="statement-label" hidden>Inspect statement
+            <select id="statement"></select>
+          </label>
+          <div id="row-window" hidden>
+            <span id="range" role="status"></span>
+            <div>
+              <button id="previous-rows" type="button">Previous</button>
+              <button id="next-rows" type="button">Next</button>
+            </div>
+          </div>
           <div class="result" id="result"></div>
           <pre class="plan" id="plan" aria-label="Query plan"></pre>
           <a href="#pages" class="page-link">Inspect the tree pages ↓</a>

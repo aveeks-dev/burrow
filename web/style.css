@@ -299,7 +299,8 @@ textarea {
 }
 
 .result .null {
-  color: #8a979d;
+  color: #56636b;
+  font-style: italic;
 }
 
 .result .msg {
@@ -824,4 +825,49 @@ textarea {
 }
 @media (max-height: 440px) {
   .inspector:not([hidden]) { position: static; }
+}
+
+#batch, #statement-label, #row-window {
+  color: var(--ink-soft);
+  font-size: 14px;
+  margin: 0 0 10px;
+}
+#batch, #statement-label { font-weight: 650; }
+#statement-label:not([hidden]) { display: block; }
+#statement {
+  display: block;
+  width: 100%;
+  margin: 5px 0;
+  padding: 9px 10px;
+  font: 14px var(--mono);
+  background: #f4f7f8;
+  color: var(--ink);
+  border: 1px solid #788980;
+  border-radius: 7px;
+}
+#row-window:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+#row-window button {
+  background: transparent;
+  border: 1px solid #788980;
+  border-radius: 6px;
+  color: inherit;
+  padding: 8px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+#row-window button:disabled { opacity: .55; cursor: default; }
+
+.plan, .result .msg { overflow-wrap: anywhere; }
+
+@media (max-width: 500px) {
+  .counters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .counter b { font-size: clamp(18px, 5.5vw, 24px); overflow-wrap: anywhere; }
+  #statement { font-size: 16px; }
+  #row-window button { min-height: 44px; }
 }
