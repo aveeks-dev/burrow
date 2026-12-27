@@ -31,8 +31,7 @@
           <h1>Every query digs. See how far down it goes.</h1>
           <p>
             Burrow is a SQL database in Rust, running here as WebAssembly on a library of 29,300 rows.
-            Run a query and the ground below lights up each 4&nbsp;KB page it read. Add an index and
-            watch the same question dig through 40 pages instead of 436. Further down, cut the power
+            Run a query and the ground below lights up each 4&nbsp;KB page it read. <a href="#index-experiment">Compare an index with a full scan.</a> Further down, cut the power
             halfway through a commit and see what the write-ahead log saves.
           </p>
         </div>
@@ -63,8 +62,8 @@
       </section>
 
       <section class="index-experiment" id="index-experiment" aria-labelledby="compare-title">
-        <h2 id="compare-title">Index or scan?</h2>
-        <p>Run the same aggregate on two copies of the sample library. Only one has a member index. Expand the range to see how selectivity changes the page cost.</p>
+        <h2 id="compare-title">When does an index read more pages?</h2>
+        <p>Count loans on two copies of the same library. Only one has an index on member IDs. Compare any range, then select a bar to inspect a wider search.</p>
         <form id="index-form" class="index-form">
           <label>First member <input id="first-member" type="number" min="1" max="900" value="42" required></label>
           <label>Last member <input id="last-member" type="number" min="1" max="900" value="42" required></label>
@@ -72,6 +71,12 @@
         </form>
         <p id="compare-status" role="status"></p>
         <div id="compare-results" hidden>
+          <div class="sweep-panel">
+            <h3>Pages read by member range</h3>
+            <p>Gold bars show the index. The dashed line shows a full scan. Each range starts at member 1 and ends at the number below.</p>
+            <div id="sweep" role="group" aria-label="Compare member ranges"></div>
+            <p id="crossing"></p>
+          </div>
           <pre id="compare-query"></pre>
           <div class="compare-plans">
             <section id="compare-scan"><h3>Without member index</h3><meter min="0" max="1" aria-label="Page reads relative to the higher count"></meter><p class="compare-count"></p><pre></pre></section>

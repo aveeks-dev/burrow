@@ -298,43 +298,96 @@ async function boot() {
   return performance.now() - t;
 }
 
-let indexExperiment;
+let comparisonWorker;
 
-async function runIndexExperiment(event) {
-  event.preventDefault();
-  const button = $("compare-index");
-  const status = $("compare-status");
-  const results = $("compare-results");
-  results.hidden = true;
-  button.disabled = true;
-  status.textContent = "Running both query plans…";
-  try {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    indexExperiment ??= createIndexExperiment(wasmBytes).catch((error) => {
-      indexExperiment = undefined;
-      throw error;
-    });
-    const first = Number($("first-member").value);
-    const last = Number($("last-member").value);
-    const report = compareAccess(await indexExperiment, first, last);
-    const maxPages = Math.max(report.scan.pages, report.index.pages, 1);
-    for (const [key, run] of Object.entries({ scan:report.scan, "index-plan":report.index })) {
-      const summary = $(`compare-${key}`);
-      summary.querySelector("meter").value = run.pages / maxPages;
-      summary.querySelector(".compare-count").textContent = `${fmt(run.pages)} pages read · ${fmt(run.examined)} rows examined`;
-      summary.querySelector("pre").textContent = run.plan.join("\n");
-    }
-    $("compare-query").textContent = report.sql;
-    results.hidden = false;
-    status.textContent = `Both plans returned the same aggregate across ${fmt(report.loans)} loans.`;
-  } catch (error) {
-    status.textContent = error.message;
-  } finally {
-    button.disabled = false;
+function displayReport(report) {
+  const maxPages = Math.max(report.scan.pages, report.index.pages, 1);
+  for (const [key, run] of Object.entries({ scan: report.scan, "index-plan": report.index })) {
+    const summary = $("compare-" + key);
+    summary.querySelector("meter").value = run.pages / maxPages;
+    summary.querySelector(".compare-count").textContent = fmt(run.pages) + " pages read · " + fmt(run.examined) + " rows examined";
+    summary.querySelector("pre").textContent = run.plan.join("\n");
+  }
+  $("compare-query").textContent = report.sql;
+  $("compare-results").hidden = false;
+  const delta = report.index.pages - report.scan.pages;
+  const verdict = delta === 0 ? "Both plans touch the same number of pages." :
+    "The index touches " + fmt(Math.abs(delta)) + (delta > 0 ? " more" : " fewer") + (Math.abs(delta) === 1 ? " page." : " pages.");
+  $("compare-status").textContent = verdict + " Both plans agree on the count and date range of " + fmt(report.loans) + " loans.";
+  for (const b of $("sweep").querySelectorAll("button")) {
+    b.setAttribute("aria-pressed", String(b.dataset.sql === report.sql));
   }
 }
 
+function drawSweep(samples) {
+  const max = Math.max(...samples.flatMap(s => [s.scan.pages, s.index.pages]));
+  const firstLoss = samples.find(s => s.index.pages > s.scan.pages);
+  $("crossing").textContent = firstLoss ?
+    "The first sample where the index reads more pages includes " + firstLoss.last +
+    " members. The engine reads the index, then visits the table to fetch loan dates." :
+    "Every sampled index lookup touches at most as many pages as a scan.";
+  $("sweep").replaceChildren(...samples.map(sample => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.sql = sample.sql;
+    const label = "Members 1–" + sample.last + ". Index " + sample.index.pages + " pages, scan " + sample.scan.pages + " pages.";
+    button.setAttribute("aria-label", label);
+    button.title = label;
+    const track = document.createElement("span");
+    const bar = document.createElement("i");
+    bar.style.height = 100 * sample.index.pages / max + "%";
+    track.style.setProperty("--scan", 100 * sample.scan.pages / max + "%");
+    track.append(bar);
+    button.append(track, String(sample.last));
+    button.onclick = () => {
+      $("first-member").value = sample.first;
+      $("last-member").value = sample.last;
+      $("first-member").setCustomValidity("");
+      displayReport(sample);
+    };
+    return button;
+  }));
+}
+
+function runIndexExperiment(event) {
+  event.preventDefault();
+  const first = $("first-member").valueAsNumber;
+  const last = $("last-member").valueAsNumber;
+  if (first > last) {
+    $("first-member").setCustomValidity("Choose a first member at or below the last member.");
+    $("first-member").reportValidity();
+    return;
+  }
+  const status = $("compare-status");
+  const lock = busy => {
+    for (const input of $("index-form").elements) input.disabled = busy;
+    $("sweep").inert = busy;
+  };
+  function fail() {
+    comparisonWorker?.terminate();
+    comparisonWorker = undefined;
+    status.textContent = "Could not compare plans. Try again.";
+    lock(false);
+  }
+  lock(true);
+  status.textContent = "Running both query plans…";
+  try {
+    const bytes = comparisonWorker ? undefined : wasmBytes;
+    comparisonWorker ??= new Worker(new URL("./compare-worker.js", import.meta.url), { type: "module" });
+    comparisonWorker.onerror = fail;
+    comparisonWorker.onmessage = ({ data }) => {
+      if (data.error) return fail();
+      if (data.samples) drawSweep(data.samples);
+      displayReport(data.report);
+      lock(false);
+    };
+    comparisonWorker.postMessage({ first, last, bytes });
+  } catch {
+    fail();
+  }
+}
 async function main() {
+  $("index-form").oninput = () => $("first-member").setCustomValidity("");
   $("index-form").addEventListener("submit", runIndexExperiment);
   const examples = $("examples");
   examples.innerHTML = EXAMPLES.map(([label], i) => `<button type="button" data-i="${i}" aria-pressed="false">${esc(label)}</button>`).join("");

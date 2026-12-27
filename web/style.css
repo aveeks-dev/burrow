@@ -739,3 +739,15 @@ textarea {
 .compare-plans section { flex: 1 1 15rem; min-width: 0; padding: 1rem; border: 1px solid #627169; border-radius: 6px; }
 .compare-plans meter { width: 100%; }
 .index-experiment pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.sweep-panel { background: var(--loam); color: #fcf4e3; border-radius: 12px; padding: clamp(10px, 3vw, 26px); }
+.sweep-panel p { max-width: 68ch; margin: 8px 0; font-size: 14px; }
+#sweep { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); margin: 20px 0; }
+#sweep button { background: none; padding: 0; border: 0; cursor: pointer; color: inherit; font: 600 clamp(11px, 2vw, 15px) var(--mono); }
+#sweep button:hover, #sweep button[aria-pressed=true] { background: #ffffff1c; color: var(--lamp); }
+#sweep button:focus-visible { outline: 2px solid white; }
+#sweep span { position: relative; display: block; height: 140px; margin-bottom: 6px; }
+#sweep span::after { content: ''; position: absolute; left: 0; right: 0; bottom: var(--scan); border-top: 2px dashed white; }
+#sweep i { position: absolute; bottom: 0; left: 22%; width: 56%; background: var(--lamp); border-radius: 3px 3px 0 0; }
+#compare-status { font-weight: 670; }
+.index-experiment { scroll-margin-top: 16px; }

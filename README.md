@@ -1,18 +1,16 @@
 # Burrow
 
-A small relational database I wrote from scratch in Rust. It stores tables in B+trees on 4 KB pages,
-uses a write-ahead log so a power cut can't lose committed data, and runs a subset of SQL through a
-query planner. No dependencies.
+A relational database built from scratch in Rust. Burrow stores rows in B+trees on 4 KB pages and
+uses a write-ahead log for crash recovery. The engine has no external dependencies.
 
-Demo: https://aveeks-dev.github.io/burrow/
+[Run SQL in your browser](https://aveeks-dev.github.io/burrow/) · [Compare query plans](https://aveeks-dev.github.io/burrow/#index-experiment)
 
-The demo runs the real engine compiled to WebAssembly. You can run queries and see which pages each
-one reads, add an index and watch the page count drop, and cut the power in the middle of a commit.
+**When does an index cost more?** Choose **Compare plans**. Looking up member 42 touches 40 pages with
+the index and 436 without it. Select the last bar to include all 900 members. Now the index touches
+695 pages because the engine reads both the index and the table.
 
-The index comparison runs the same aggregate against two copies of the library. A lookup for member 42
-touches 40 pages with the index and 436 without it. Expanding to members 1–900 reverses the result:
-695 pages with the index and 436 without it. The browser checks that the results from both plans match.
-Run `node --test scripts/index-experiment.test.mjs` to check the experiment against the WebAssembly engine.
+The browser runs both plans in a worker using two isolated WebAssembly databases and checks that the
+aggregates agree. Run `node --test scripts/index-experiment.test.mjs` to reproduce the checks.
 
 ## What it supports
 
