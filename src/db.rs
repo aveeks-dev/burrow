@@ -24,6 +24,16 @@ pub struct Output {
     pub message: String,
 }
 
+/// A failed SQL batch. A parse failure runs nothing. On an execution
+/// failure, the one-based failing position is completed.len() + 1.
+/// Completed statements may still be inside a transaction or rolled back.
+#[derive(Debug)]
+pub struct BatchError {
+    pub error: DbError,
+    pub completed: Vec<Output>,
+    pub statement_count: Option<usize>,
+}
+
 /// A row and its row id.
 type RowWithId = (i64, Vec<Value>);
 
@@ -113,10 +123,29 @@ impl Database {
     /// Run every statement in `sql`. Stops at the first error; statements
     /// before it keep their effects, as with sqlite3_exec.
     pub fn execute(&mut self, sql: &str) -> Result<Vec<Output>> {
-        let stmts = parse(sql).map_err(DbError::Sql)?;
+        self.execute_batch(sql).map_err(|failure| failure.error)
+    }
+
+    /// Like execute, but retain earlier outputs when execution stops.
+    pub fn execute_batch(&mut self, sql: &str) -> std::result::Result<Vec<Output>, BatchError> {
+        let stmts = parse(sql).map_err(|message| BatchError {
+            error: DbError::Sql(message),
+            completed: Vec::new(),
+            statement_count: None,
+        })?;
+        let statement_count = Some(stmts.len());
         let mut out = Vec::new();
         for s in stmts {
-            out.push(self.run(s)?);
+            match self.run(s) {
+                Ok(output) => out.push(output),
+                Err(error) => {
+                    return Err(BatchError {
+                        error,
+                        completed: out,
+                        statement_count,
+                    });
+                }
+            }
         }
         Ok(out)
     }

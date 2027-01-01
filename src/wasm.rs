@@ -172,7 +172,7 @@ pub extern "C" fn exec(ptr: *mut u8, len: usize) -> *const u8 {
         let before = d.db.stats();
         d.db.pager.row_budget = LIMITS.get().row_budget;
         d.db.pager.trace = Some(Vec::new());
-        let r = d.db.execute(&sql);
+        let r = d.db.execute_batch(&sql);
         // The page only needs the set of pages touched.
         let mut pages = d.db.pager.trace.take().unwrap_or_default();
         pages.sort_unstable();
@@ -186,7 +186,12 @@ pub extern "C" fn exec(ptr: *mut u8, len: usize) -> *const u8 {
             }
             Err(e) => {
                 out.push_str("{\"ok\":false,\"error\":");
-                json_str(&mut out, &e.to_string());
+                json_str(&mut out, &e.error.to_string());
+                if let Some(total) = e.statement_count {
+                    let _ = write!(out, ",\"statementCount\":{total}");
+                }
+                out.push_str(",\"results\":");
+                json_list(&mut out, &e.completed, json_output);
             }
         }
         out.push_str(",\"pages\":");
