@@ -49,3 +49,29 @@ test("serialize the console and never repeat a failed write", async () => {
     else delete globalThis.Worker;
   }
 });
+
+test("a duplicate stops the batch without losing earlier results or running the final rollback", async () => {
+  const bytes = await readFile(new URL("../web/burrow.wasm", import.meta.url));
+  const session = await openConsole(bytes);
+  const { result } = await session.execute(`BEGIN;
+    CREATE TABLE checkout (id INTEGER PRIMARY KEY, title TEXT);
+    INSERT INTO checkout VALUES (1, 'A;B');
+    SELECT * FROM checkout;
+    INSERT INTO checkout VALUES (2, 'temporary'), (1, 'duplicate');
+    ROLLBACK;`);
+  assert.equal(result.ok, false);
+  assert.equal(result.statementCount, 6);
+  assert.equal(result.results.length, 4);
+  assert.deepEqual(result.results[3].rows, [[1, "A;B"]]);
+  assert.equal(result.inTxn, true);
+  const check = await session.execute("SELECT * FROM checkout;");
+  assert.deepEqual(check.result.results[0].rows, [[1, "A;B"]]);
+  const rollback = await session.execute("ROLLBACK;");
+  assert.deepEqual(rollback.schema, session.initial.schema);
+  const bad = await session.execute("BEGIN; SELECT (");
+  assert.equal(bad.result.ok, false);
+  assert.equal(bad.result.inTxn, false);
+  assert.equal(bad.result.statementCount, undefined);
+  assert.deepEqual(bad.result.results, []);
+  session.close();
+});

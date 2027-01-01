@@ -10,6 +10,13 @@ const $ = (id) => document.getElementById(id);
 const fmt = (n) => n.toLocaleString("en-US");
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
+const FAILED_BATCH = `BEGIN;
+CREATE TABLE checkout (id INTEGER PRIMARY KEY, title TEXT);
+INSERT INTO checkout VALUES (1, 'Northern Lights');
+SELECT * FROM checkout;
+INSERT INTO checkout VALUES (2, 'Side Streets'), (1, 'Duplicate');
+ROLLBACK;`;
+
 const EXAMPLES = [
   ["Look up one book", "SELECT title, year, pages\nFROM books\nWHERE id = 2024;"],
   ["A range of ids", "SELECT id, title, year\nFROM books\nWHERE id BETWEEN 1500 AND 1520;"],
@@ -20,6 +27,7 @@ const EXAMPLES = [
     "SELECT a.name, count(*) AS loans\nFROM authors a\nJOIN books b ON b.author_id = a.id\nJOIN loans l ON l.book_id = b.id\nWHERE a.country = 'Chile'\nGROUP BY a.name\nORDER BY loans DESC\nLIMIT 5;",
   ],
   ["Browse the catalog", "SELECT id, title, author_id, year, pages\nFROM books ORDER BY id;"],
+  ["Trace a failed batch", FAILED_BATCH],
   ["First page, no sort", "SELECT id, title FROM books\nORDER BY id\nLIMIT 8;"],
   [
     "Undo with ROLLBACK",
@@ -132,9 +140,23 @@ function renderResult(res, ms) {
   clearOutputs();
   const counters = $("counters");
   if (!res.ok) {
-    $("result").innerHTML = `<p class="msg">${esc(res.error)}</p>`;
-    const txn = res.inTxn ? " Transaction still open." : " Check for earlier changes before retrying writes.";
-    setStatus(res.error + txn, true);
+    const completed = res.results ?? [];
+    const count = completed.length;
+    const failed = count + 1;
+    const txn = res.inTxn ? " Transaction open. Roll back to discard pending changes." : "";
+    let message = res.error;
+    if (res.statementCount) {
+      const skipped = res.statementCount - failed;
+      message = `Statement ${failed} of ${res.statementCount} failed. ${res.error}`;
+      browseOutputs(completed);
+      $("batch").hidden = false;
+      $("batch").textContent = `${count} completed · 1 failed · ${skipped} skipped`;
+      if (count && !res.inTxn) message += " Check earlier changes before retrying.";
+    } else if (res.results) {
+      message = "Could not parse SQL. No statements ran. " + res.error;
+    }
+    if (!count) $("result").innerHTML = `<p class="msg">${esc(res.error)}</p>`;
+    setStatus(message + txn, true);
     return;
   }
   const outs = res.results;
@@ -199,11 +221,13 @@ function syncControls() {
   const index = $("examples").children[3];
   index.disabled = built;
   index.textContent = built ? "Index exists" : EXAMPLES[3][0];
-  // This example begins its own transaction.
-  $("examples").lastElementChild.disabled = transactionOpen;
+  for (const button of $("examples").children) {
+    if (EXAMPLES[button.dataset.i][1].startsWith("BEGIN;")) button.disabled = transactionOpen;
+  }
 }
 
 const commands = {
+  inspect: "Showing pending checkouts. Roll back to undo the earlier statements.",
   begin: "Transaction started. Run SQL, then roll back to undo changes or commit to keep them in this tab.",
   rollback: "Rolled back the transaction. Your editor is unchanged.",
   commit: "Committed the transaction in this tab. Your editor is unchanged.",
@@ -211,7 +235,8 @@ const commands = {
 
 async function run(command) {
   if ($("run").disabled) return;
-  const sql = command ? command.toUpperCase() + ";" : $("sql").value;
+  const sql = command === "inspect" ? "SELECT * FROM checkout ORDER BY id;" : command ? command.toUpperCase() + ";" : $("sql").value;
+  $("inspect").hidden = true;
   const before = schema;
   const focus = document.activeElement;
   const controls = document.querySelector(".console");
@@ -255,12 +280,19 @@ async function run(command) {
   transactionOpen = res.inTxn;
   syncControls();
   renderResult(res, ms);
+  if (sql === FAILED_BATCH && !res.ok && res.inTxn && res.results?.length === 4 &&
+      res.error === "UNIQUE constraint failed: checkout.id") {
+    $("inspect").hidden = false;
+    setStatus("Statement 5 of 6 failed. The duplicate ID stopped the batch before ROLLBACK. Did the other row survive? Check pending rows.", true);
+  }
   $("changes").textContent = changes(before, schema);
   $("changes").hidden = !$("changes").textContent;
   const comparison = history.record(sql, res.ok ? new Set(lastPages).size : null);
   if (!command && draft === sql) draft = null;
   refreshHistory();
-  if (command && res.ok) {
+  if (command === "inspect" && res.ok && res.results[0].total === 1 && res.results[0].rows[0]?.[0] === 1) {
+    setStatus("Only checkout 1 remains. The duplicate canceled both inserts in statement 5. Roll back to undo the earlier statements.");
+  } else if (command && res.ok) {
     setStatus(commands[command]);
   } else if (res.ok && sql === EXAMPLES[3][1]) {
     setStatus("Index built. Run “Loans by one member” again to see the change.");
@@ -899,9 +931,10 @@ async function main() {
   const loadMs = await boot();
   setReady(true);
   $("sql").disabled = false;
-  $("sql").value = EXAMPLES[0][1];
+  const demo = initial.searchParams.get("demo") === "batch" && !range && !cut;
+  $("sql").value = demo ? FAILED_BATCH : EXAMPLES[0][1];
   updateSelection();
-  if (!(await run())) return;
+  if (!(await run()) || demo) return;
   if (range && location.hash === "#index-experiment") $("index-experiment").scrollIntoView({behavior:"instant"});
   if (cut && location.href === initial.href && !$("plug").contains(document.activeElement)) $("plug").scrollIntoView({behavior:"instant"});
   setStatus(`Library built in ${fmt(Math.round(loadMs))} ms. Try an example or edit the SQL.`);
